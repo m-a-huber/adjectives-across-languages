@@ -1,0 +1,28 @@
+[project]
+name = "proposal_2.0"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "accelerate>=1.10.1",
+    "datasets>=3.2.0",
+    "ftfy>=6.3.1",
+    "gudhi>=3.13.0",
+    "hanzidentifier>=1.3.0",
+    "kaleido>=1.1.0",
+    "numpy>=2.1.3",
+    "plotly>=6.3.0",
+    "polars>=1.42.1",
+    "scikit-learn>=1.6.1",
+    "tokenizers>=0.21.0",
+    "torch>=2.6.0",
+    "tqdm>=4.67.1",
+    "transformers>=4.48.3",
+    "umap-learn>=0.5.9.post2",
+]
+
+[dependency-groups]
+dev = [
+    "jupyter>=1.1.1",
+]

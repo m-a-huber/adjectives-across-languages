@@ -5,6 +5,7 @@ from pathlib import Path
 from string import Template
 
 import ftfy
+import polars as pl
 import requests
 from tqdm import tqdm
 
@@ -112,8 +113,51 @@ def make_corpus(
         return
 
 
+def make_stats(
+    lang: str,
+    corpus_size: int,
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    outfile_stats = Path(
+        f"data/{lang}/corpus_{lang}_{corpus_size:_}_stats.csv"
+    )
+    if outfile_stats.exists() and not overwrite:
+        if verbose:
+            print(
+                f"Found line length stats at {outfile_stats}; not overwriting"
+            )
+        return
+    if lang == "en":
+        corpus_path = Path(f"data/{lang}/corpus_{lang}_{corpus_size:_}.txt")
+        if not corpus_path.exists():
+            raise FileNotFoundError(
+                f"Corpus file {corpus_path} not found; make sure to run "
+                "`make_corpus` first"
+            )
+        with open(corpus_path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        s = pl.Series(
+            "line_lengths",
+            [len(line.split()) for line in lines],
+        )
+        stats = s.describe()
+        sum_df = pl.DataFrame(
+            {
+                "statistic": ["sum"],
+                "value": [float(s.sum())],
+            }
+        )
+        stats = stats.vstack(sum_df)
+        stats.write_csv(outfile_stats)
+        if verbose:
+            print(f"Saved line length stats to {outfile_stats}")
+        return
+
+
 def main(args):
     make_corpus(**vars(args))
+    make_stats(**vars(args))
 
 
 if __name__ == "__main__":

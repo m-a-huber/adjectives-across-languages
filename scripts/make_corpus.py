@@ -5,10 +5,38 @@ import json
 from pathlib import Path
 from string import Template
 
-import ftfy
+import hanzidentifier
 import numpy as np
 import requests
 from tqdm import tqdm
+
+from utils.corpus_creation_en import (
+    process_doc_text_en,
+)
+from utils.corpus_creation_zh import (
+    process_doc_text_zh,
+)
+
+ADMISSIBLE_LANGS = ["en", "zh"]  # FIXME: add "eu"
+
+
+URL_TEMPLATES = {
+    "en": Template(
+        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
+    ),
+    "zh": Template(
+        "https://data.statmt.org/news-crawl/doc/zh/news-docs.$year.zh.filtered.gz"
+    ),
+}
+
+NEWS_CRAWL_YEARS = {
+    "en": set(range(2007, 2026)),
+    "zh": set(range(2008, 2026))
+    - {
+        2009,
+        2010,
+    },
+}
 
 
 def parse_args():
@@ -16,12 +44,17 @@ def parse_args():
     parser.add_argument(
         "--lang",
         type=str,
-        choices=["en"],  # FIXME: add "zh" and "eu"
+        choices=ADMISSIBLE_LANGS,
     )
     parser.add_argument(
         "--corpus-size",
         type=int,
         default=100_000_000,
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=256,
     )
     parser.add_argument(
         "--overwrite",
@@ -39,22 +72,20 @@ def parse_args():
     return parser.parse_args()
 
 
-URL_TEMPLATES = {
-    "en": Template(
-        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
-    ),
-}
-
-
 # TODO: make this create a JSONL-corpus with one doc per line, stratifies
 # across years
 def make_corpus(
     lang: str,
     corpus_size: int,
+    batch_size: int,
     overwrite: bool,
     verbose: bool,
     seed: int = 42,
 ) -> None:
+    if lang not in ADMISSIBLE_LANGS:
+        raise ValueError(
+            f"Language must be one of {ADMISSIBLE_LANGS}, got {lang} instead"
+        )
     outfile_corpus = Path(
         f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}.jsonl"
     )
@@ -63,11 +94,11 @@ def make_corpus(
             print(f"Found corpus file at {outfile_corpus}; not overwriting")
         return
     rng = np.random.default_rng(seed)
-    if lang == "en":
+    if lang in {"en", "zh"}:
         try:
             word_count_total = 0
             with open(outfile_corpus, "w", encoding="utf-8") as f_out:
-                for year in range(2007, 2026):
+                for year in sorted(list(NEWS_CRAWL_YEARS[lang])):
                     if word_count_total >= corpus_size:
                         break
                     archive_file = Path(
@@ -79,6 +110,9 @@ def make_corpus(
                             with requests.get(url, stream=True) as r:
                                 r.raise_for_status()
                                 total = int(r.headers.get("Content-Length", 0))
+                                archive_file.parent.mkdir(
+                                    parents=True, exist_ok=True
+                                )
                                 with (
                                     open(archive_file, "wb") as f_archive,
                                     tqdm(
@@ -110,34 +144,55 @@ def make_corpus(
                         ):
                             if word_count_total >= corpus_size:
                                 break
+                            # extract document text
                             cols = line.rstrip("\n").split("\t")
-                            doc_text = base64.b64decode(cols[1]).decode(
+                            doc_text = base64.b64decode(cols[2]).decode(
                                 "utf-8",
                                 errors="strict",
                             )
-                            doc_text = ftfy.fix_text(doc_text).rstrip("\n")
-                            n_words_by_line = [
+                            # segment into words to match UD segmentation
+                            if lang == "en":
+                                doc_text = process_doc_text_en(doc_text)
+                            elif lang == "zh":
+                                # skip if text is not simplified Chinese
+                                if not hanzidentifier.is_simplified(doc_text):
+                                    continue
+                                doc_text = process_doc_text_zh(
+                                    doc_text, batch_size=batch_size
+                                )
+                            # remove empty lines
+                            doc_text = "\n".join(
+                                [
+                                    line
+                                    for line in doc_text.split("\n")
+                                    if line.strip()
+                                ]
+                            ).rstrip("\n")
+                            n_words = sum(
                                 len(line.split())
                                 for line in doc_text.splitlines()
-                            ]
-                            n_words = sum(n_words_by_line)
+                            )
                             data_to_write = {
                                 "text": doc_text,
-                                "n_lines": len(n_words_by_line),
-                                "n_words": n_words,
-                                "n_words_by_line": n_words_by_line,
+                                "n_words": len(doc_text.split()),
                                 "language": lang,
-                                "source": "wmt-news-crawl",
+                                "source": f"wmt-news-crawl-{lang}",
                                 "year": year,
                             }
-                            f_out.write(json.dumps(data_to_write) + "\n")
+                            f_out.write(
+                                json.dumps(
+                                    data_to_write,
+                                    ensure_ascii=False,
+                                )
+                                + "\n"
+                            )
                             word_count_total += n_words
         except BaseException:
             outfile_corpus.unlink(missing_ok=True)
             raise
         if verbose:
             print(f"Saved corpus to {outfile_corpus}")
-        return
+    return
 
 
 def make_stats_file(
@@ -147,6 +202,12 @@ def make_stats_file(
     verbose: bool,
     seed: int,
 ) -> None:
+    # TODO: check that this still counts lines properly, i.e. according to the
+    # document structure
+    if lang not in ADMISSIBLE_LANGS:
+        raise ValueError(
+            f"Language must be one of {ADMISSIBLE_LANGS}, got {lang} instead"
+        )
     outfile_stats = Path(
         f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}_stats.json"
     )
@@ -156,7 +217,7 @@ def make_stats_file(
                 f"Found line length stats at {outfile_stats}; not overwriting"
             )
         return
-    if lang == "en":
+    if lang in {"en", "zh"}:
         try:
             corpus_path = Path(
                 f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}.jsonl"
@@ -168,27 +229,10 @@ def make_stats_file(
                 )
             with open(corpus_path, "r", encoding="utf-8") as f_in:
                 docs = f_in.read().splitlines()
-            n_words_by_lines_by_docs = [
-                json.loads(doc)["n_words_by_line"] for doc in docs
-            ]
-            n_lines_by_docs, n_words_by_docs, n_words_by_lines = [], [], []
-            for n_words_by_lines_doc in n_words_by_lines_by_docs:
-                n_lines_by_docs.append(len(n_words_by_lines_doc))
-                n_words_by_docs.append(sum(n_words_by_lines_doc))
-                n_words_by_lines.extend(n_words_by_lines_doc)
+            n_words_by_docs = [json.loads(doc)["n_words"] for doc in docs]
             data = {
                 "n_docs": len(docs),
-                "n_lines": sum(n_lines_by_docs),
                 "n_words": sum(n_words_by_docs),
-                "n_lines_by_docs": {
-                    "mean": float(np.around(np.mean(n_lines_by_docs), 4)),
-                    "std": float(np.around(np.std(n_lines_by_docs), 4)),
-                    "min": int(np.min(n_lines_by_docs)),
-                    "q1": int(np.percentile(n_lines_by_docs, 25)),
-                    "median": int(np.percentile(n_lines_by_docs, 50)),
-                    "q3": int(np.percentile(n_lines_by_docs, 75)),
-                    "max": int(np.max(n_lines_by_docs)),
-                },
                 "n_words_by_docs": {
                     "mean": float(np.around(np.mean(n_words_by_docs), 4)),
                     "std": float(np.around(np.std(n_words_by_docs), 4)),
@@ -197,15 +241,6 @@ def make_stats_file(
                     "median": int(np.percentile(n_words_by_docs, 50)),
                     "q3": int(np.percentile(n_words_by_docs, 75)),
                     "max": int(np.max(n_words_by_docs)),
-                },
-                "n_words_by_lines": {
-                    "mean": float(np.around(np.mean(n_words_by_lines), 4)),
-                    "std": float(np.around(np.std(n_words_by_lines), 4)),
-                    "min": int(np.min(n_words_by_lines)),
-                    "q1": int(np.percentile(n_words_by_lines, 25)),
-                    "median": int(np.percentile(n_words_by_lines, 50)),
-                    "q3": int(np.percentile(n_words_by_lines, 75)),
-                    "max": int(np.max(n_words_by_lines)),
                 },
             }
             with open(outfile_stats, "w", encoding="utf-8") as f_out:
@@ -222,6 +257,7 @@ def main(args):
     make_corpus(
         lang=args.lang,
         corpus_size=args.corpus_size,
+        batch_size=args.batch_size,
         overwrite=args.overwrite,
         verbose=args.verbose,
         seed=args.seed,

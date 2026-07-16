@@ -10,24 +10,10 @@ import numpy as np
 import requests
 from tqdm import tqdm
 
-from utils.corpus_creation_en import (
-    process_doc_text_en,
-)
-from utils.corpus_creation_zh import (
-    process_doc_text_zh,
-)
+from utils.corpus_creation_en import process_doc_text_en
+from utils.corpus_creation_zh import process_doc_text_zh
 
-ADMISSIBLE_LANGS = ["en", "zh"]  # FIXME: add "eu"
-
-
-URL_TEMPLATES = {
-    "en": Template(
-        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
-    ),
-    "zh": Template(
-        "https://data.statmt.org/news-crawl/doc/zh/news-docs.$year.zh.filtered.gz"
-    ),
-}
+ADMISSIBLE_LANGS = ["en", "zh", "eu"]
 
 NEWS_CRAWL_YEARS = {
     "en": set(range(2007, 2026)),
@@ -37,6 +23,52 @@ NEWS_CRAWL_YEARS = {
         2010,
     },
 }
+
+
+URLS = {
+    "en": Template(
+        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
+    ),
+    "zh": Template(
+        "https://data.statmt.org/news-crawl/doc/zh/news-docs.$year.zh.filtered.gz"
+    ),
+    "eu": "https://www.ixa.eus/euscrawl/files/euscrawl-v1-free-jsonl.tar.bz2",
+}
+
+DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024
+
+
+def download_archive(
+    url: str,
+    archive_file: Path,
+) -> None:
+    try:
+        with requests.get(
+            url,
+            stream=True,
+        ) as response:
+            response.raise_for_status()
+            total = int(response.headers.get("Content-Length", 0))
+            archive_file.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                open(archive_file, "wb") as f_archive,
+                tqdm(
+                    total=total,
+                    unit="B",
+                    unit_scale=True,
+                    unit_divisor=1024,
+                    desc=f"Downloading {Path(url).name}",
+                ) as pbar,
+            ):
+                for chunk in response.iter_content(
+                    chunk_size=DOWNLOAD_CHUNK_SIZE
+                ):
+                    if chunk:
+                        f_archive.write(chunk)
+                        pbar.update(len(chunk))
+    except BaseException:
+        archive_file.unlink(missing_ok=True)
+        raise
 
 
 def parse_args():
@@ -50,11 +82,6 @@ def parse_args():
         "--corpus-size",
         type=int,
         default=100_000_000,
-    )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=256,
     )
     parser.add_argument(
         "--overwrite",
@@ -72,12 +99,9 @@ def parse_args():
     return parser.parse_args()
 
 
-# TODO: make this create a JSONL-corpus with one doc per line, stratifies
-# across years
 def make_corpus(
     lang: str,
     corpus_size: int,
-    batch_size: int,
     overwrite: bool,
     verbose: bool,
     seed: int = 42,
@@ -102,36 +126,13 @@ def make_corpus(
                     if word_count_total >= corpus_size:
                         break
                     archive_file = Path(
-                        f"data/{lang}/aux_files/news-docs.{year}.{lang}.filtered.gz"
+                        f"data/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
                     )
-                    try:
-                        if not archive_file.exists():
-                            url = URL_TEMPLATES[lang].substitute(year=year)
-                            with requests.get(url, stream=True) as r:
-                                r.raise_for_status()
-                                total = int(r.headers.get("Content-Length", 0))
-                                archive_file.parent.mkdir(
-                                    parents=True, exist_ok=True
-                                )
-                                with (
-                                    open(archive_file, "wb") as f_archive,
-                                    tqdm(
-                                        total=total,
-                                        unit="B",
-                                        unit_scale=True,
-                                        unit_divisor=1024,
-                                        desc=f"Downloading {Path(url).name}",
-                                    ) as pbar,
-                                ):
-                                    for chunk in r.iter_content(
-                                        chunk_size=1024 * 1024
-                                    ):
-                                        if chunk:
-                                            f_archive.write(chunk)
-                                            pbar.update(len(chunk))
-                    except BaseException:
-                        archive_file.unlink(missing_ok=True)
-                        raise
+                    if not archive_file.exists():
+                        url_template = URLS[lang]
+                        assert isinstance(url_template, Template)
+                        url = url_template.substitute(year=year)
+                        download_archive(url=url, archive_file=archive_file)
                     with gzip.open(
                         archive_file,
                         "rt",
@@ -153,13 +154,11 @@ def make_corpus(
                             # segment into words to match UD segmentation
                             if lang == "en":
                                 doc_text = process_doc_text_en(doc_text)
-                            elif lang == "zh":
+                            if lang == "zh":
                                 # skip if text is not simplified Chinese
                                 if not hanzidentifier.is_simplified(doc_text):
                                     continue
-                                doc_text = process_doc_text_zh(
-                                    doc_text, batch_size=batch_size
-                                )
+                                doc_text = process_doc_text_zh(doc_text)
                             # remove empty lines
                             doc_text = "\n".join(
                                 [
@@ -190,8 +189,8 @@ def make_corpus(
         except BaseException:
             outfile_corpus.unlink(missing_ok=True)
             raise
-        if verbose:
-            print(f"Saved corpus to {outfile_corpus}")
+    if verbose:
+        print(f"Saved corpus to {outfile_corpus}")
     return
 
 
@@ -257,7 +256,6 @@ def main(args):
     make_corpus(
         lang=args.lang,
         corpus_size=args.corpus_size,
-        batch_size=args.batch_size,
         overwrite=args.overwrite,
         verbose=args.verbose,
         seed=args.seed,

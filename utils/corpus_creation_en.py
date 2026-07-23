@@ -1,21 +1,9 @@
-import warnings
-
-warnings.simplefilter("ignore", category=FutureWarning)
-
-import stanza  # ruff:ignore[module-import-not-at-top-of-file]
-
-PIPELINE_EN = stanza.Pipeline(
-    "en",
-    package="ewt",
-    processors="tokenize,mwt",
-    tokenize_no_ssplit=True,
-    verbose=False,
-)
+from scripts.constants import PIPELINE_EN
 
 
 def process_doc_text_en(
-    text,
-):
+    text: str,
+) -> str:
     tokenized_lines = []
     for line in text.splitlines():
         if not line.strip():

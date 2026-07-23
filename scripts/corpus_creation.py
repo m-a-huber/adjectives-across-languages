@@ -1,4 +1,3 @@
-import argparse
 import base64
 import gzip
 import json
@@ -10,37 +9,19 @@ import numpy as np
 import requests
 from tqdm import tqdm
 
+from scripts.constants import (
+    ADMISSIBLE_LANGS,
+    DOWNLOAD_CHUNK_SIZE,
+    NEWS_CRAWL_YEARS,
+    NON_NEWS_SOURCES_EU,
+    URLS,
+)
 from utils.corpus_creation_en import process_doc_text_en
 from utils.corpus_creation_eu import (
-    NON_NEWS_SOURCES_EU,
     extract_jsonl_from_tar_bz2,
     process_doc_text_eu,
 )
 from utils.corpus_creation_zh import process_doc_text_zh
-
-ADMISSIBLE_LANGS = ["en", "zh", "eu"]
-
-NEWS_CRAWL_YEARS = {
-    "en": set(range(2007, 2026)),
-    "zh": set(range(2008, 2026))
-    - {
-        2009,
-        2010,
-    },
-}
-
-
-URLS = {
-    "en": Template(
-        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
-    ),
-    "zh": Template(
-        "https://data.statmt.org/news-crawl/doc/zh/news-docs.$year.zh.filtered.gz"
-    ),
-    "eu": "https://www.ixa.eus/euscrawl/files/euscrawl-v1-free-jsonl.tar.bz2",
-}
-
-DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024
 
 
 def download_archive(
@@ -74,37 +55,6 @@ def download_archive(
     except BaseException:
         archive_file.unlink(missing_ok=True)
         raise
-
-
-def parse_args():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--lang",
-        type=str,
-        choices=ADMISSIBLE_LANGS,
-    )
-    parser.add_argument(
-        "--corpus-size",
-        type=int,
-        default=100_000_000,
-    )
-    parser.add_argument(
-        "-o",
-        "--overwrite",
-        action="store_true",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-    )
-    parser.add_argument(
-        "-s",
-        "--seed",
-        type=int,
-        default=42,
-    )
-    return parser.parse_args()
 
 
 def make_corpus(
@@ -202,7 +152,7 @@ def make_corpus(
             word_count_total = 0
             with open(outfile_corpus, "w", encoding="utf-8") as f_out:
                 extracted_jsonl = Path(
-                    "data/eu/euscrawl_files/euscrawl-v1.free.jsonl"
+                    "data/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
                 )
                 if extracted_jsonl.exists():
                     if verbose:
@@ -328,25 +278,3 @@ def make_stats_file(
     if verbose:
         print(f"Saved line length stats to {outfile_stats}")
     return
-
-
-def main(args):
-    make_corpus(
-        lang=args.lang,
-        corpus_size=args.corpus_size,
-        overwrite=args.overwrite,
-        verbose=args.verbose,
-        seed=args.seed,
-    )
-    make_stats_file(
-        lang=args.lang,
-        corpus_size=args.corpus_size,
-        overwrite=args.overwrite,
-        verbose=args.verbose,
-        seed=args.seed,
-    )
-
-
-if __name__ == "__main__":
-    args = parse_args()
-    main(args)

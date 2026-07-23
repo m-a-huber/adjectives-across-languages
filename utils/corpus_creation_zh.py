@@ -1,21 +1,9 @@
-import warnings
-
-warnings.simplefilter("ignore", category=FutureWarning)
-
-import stanza  # ruff:ignore[module-import-not-at-top-of-file]
-
-PIPELINE_ZH = stanza.Pipeline(
-    "zh-hans",
-    package="gsdsimp",
-    processors="tokenize",
-    tokenize_no_ssplit=True,
-    verbose=False,
-)
+from scripts.constants import PIPELINE_ZH
 
 
 def process_doc_text_zh(
-    text,
-):
+    text: str,
+) -> str:
     tokenized_lines = []
     for line in text.splitlines():
         if not line.strip():

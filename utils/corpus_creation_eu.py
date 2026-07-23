@@ -1,30 +1,12 @@
 import tarfile
-import warnings
 from pathlib import Path
 
-warnings.simplefilter("ignore", category=FutureWarning)
-
-import stanza  # ruff:ignore[module-import-not-at-top-of-file]
-
-PIPELINE_EU = stanza.Pipeline(
-    "eu",
-    package="bdt",
-    processors="tokenize",  # TODO: check if 'mwt' possible
-    tokenize_no_ssplit=True,
-    verbose=False,
-)
-
-
-NON_NEWS_SOURCES_EU = {
-    "bilbo-hiria",
-    "sarean",
-    "wikipedia",
-}
+from scripts.constants import PIPELINE_EU
 
 
 def process_doc_text_eu(
-    text,
-):
+    text: str,
+) -> str:
     tokenized_lines = []
     for line in text.splitlines():
         if not line.strip():

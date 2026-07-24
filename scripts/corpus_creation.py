@@ -6,55 +6,46 @@ from string import Template
 
 import hanzidentifier
 import numpy as np
-import requests
 from tqdm import tqdm
 
-from scripts.constants import (
-    ADMISSIBLE_LANGS,
-    DOWNLOAD_CHUNK_SIZE,
-    NEWS_CRAWL_YEARS,
-    NON_NEWS_SOURCES_EU,
-    URLS,
-)
-from utils.corpus_creation_en import process_doc_text_en
-from utils.corpus_creation_eu import (
+from config import ADMISSIBLE_YEARS
+from scripts.pipelines import make_pipeline
+from utils.download_and_extraction import (
+    download_archive,
     extract_jsonl_from_tar_bz2,
-    process_doc_text_eu,
 )
-from utils.corpus_creation_zh import process_doc_text_zh
+
+URLS = {
+    "en": Template(
+        "https://data.statmt.org/news-crawl/doc/en/news-docs.$year.en.filtered.gz"
+    ),
+    "zh": Template(
+        "https://data.statmt.org/news-crawl/doc/zh/news-docs.$year.zh.filtered.gz"
+    ),
+    "eu": "https://www.ixa.eus/euscrawl/files/euscrawl-v1-free-jsonl.tar.bz2",
+}
+
+NON_NEWS_SOURCES_EU = {
+    "bilbo-hiria",
+    "sarean",
+    "wikipedia",
+}
 
 
-def download_archive(
-    url: str,
-    archive_file: Path,
-) -> None:
-    try:
-        with requests.get(
-            url,
-            stream=True,
-        ) as response:
-            response.raise_for_status()
-            total = int(response.headers.get("Content-Length", 0))
-            archive_file.parent.mkdir(parents=True, exist_ok=True)
-            with (
-                open(archive_file, "wb") as f_archive,
-                tqdm(
-                    total=total,
-                    unit="B",
-                    unit_scale=True,
-                    unit_divisor=1024,
-                    desc=f"Downloading {Path(url).name}",
-                ) as pbar,
-            ):
-                for chunk in response.iter_content(
-                    chunk_size=DOWNLOAD_CHUNK_SIZE
-                ):
-                    if chunk:
-                        f_archive.write(chunk)
-                        pbar.update(len(chunk))
-    except BaseException:
-        archive_file.unlink(missing_ok=True)
-        raise
+def process_doc_text(
+    lang: str,
+    text: str,
+) -> str:
+    pipeline = make_pipeline(lang)
+    tokenized_lines = []
+    for line in text.splitlines():
+        if not line.strip():
+            tokenized_lines.append("")
+            continue
+        doc = pipeline(line)
+        tokens = [w.text for s in doc.sentences for w in s.words]
+        tokenized_lines.append(" ".join(tokens))
+    return "\n".join(tokenized_lines)
 
 
 def make_corpus(
@@ -64,10 +55,6 @@ def make_corpus(
     verbose: bool,
     seed: int = 42,
 ) -> None:
-    if lang not in ADMISSIBLE_LANGS:
-        raise ValueError(
-            f"Language must be one of {ADMISSIBLE_LANGS}, got {lang} instead"
-        )
     outfile_corpus = Path(
         f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}.jsonl"
     )
@@ -76,11 +63,12 @@ def make_corpus(
             print(f"Found corpus file at {outfile_corpus}; not overwriting")
         return
     rng = np.random.default_rng(seed)
+    corpus_size_per_year = corpus_size // len(ADMISSIBLE_YEARS[lang])
     if lang in {"en", "zh"}:
         try:
             word_count_total = 0
             with open(outfile_corpus, "w", encoding="utf-8") as f_out:
-                for year in sorted(list(NEWS_CRAWL_YEARS[lang])):
+                for year in ADMISSIBLE_YEARS[lang]:
                     if word_count_total >= corpus_size:
                         break
                     archive_file = Path(
@@ -96,12 +84,18 @@ def make_corpus(
                         "rt",
                         encoding="utf-8",
                     ) as f_in:
-                        lines = f_in.readlines()
+                        lines = (
+                            f_in.readlines()
+                        )  # TODO: avoid this; doc is chronological in months..
                         rng.shuffle(lines)
+                        word_count_year = 0
                         for line in tqdm(
                             lines, desc=f"Processing year {year}"
                         ):
-                            if word_count_total >= corpus_size:
+                            if word_count_total >= corpus_size or (
+                                word_count_year >= corpus_size_per_year
+                                and year != ADMISSIBLE_YEARS[lang][-1]
+                            ):
                                 break
                             # extract document text
                             cols = line.rstrip("\n").split("\t")
@@ -109,14 +103,17 @@ def make_corpus(
                                 "utf-8",
                                 errors="strict",
                             )
+                            # skip non-simplified Chinese documents
+                            if (
+                                lang == "zh"
+                                and not hanzidentifier.is_simplified(doc_text)
+                            ):
+                                continue
                             # segment into words to match UD segmentation
-                            if lang == "en":
-                                doc_text = process_doc_text_en(doc_text)
-                            if lang == "zh":
-                                # skip if text is not simplified Chinese
-                                if not hanzidentifier.is_simplified(doc_text):
-                                    continue
-                                doc_text = process_doc_text_zh(doc_text)
+                            doc_text = process_doc_text(
+                                lang=lang,
+                                text=doc_text,
+                            )
                             # remove empty lines
                             doc_text = "\n".join(
                                 [
@@ -144,6 +141,7 @@ def make_corpus(
                                 + "\n"
                             )
                             word_count_total += n_words
+                            word_count_year += n_words
         except BaseException:
             outfile_corpus.unlink(missing_ok=True)
             raise
@@ -190,7 +188,10 @@ def make_corpus(
                         if not isinstance(doc_text, str):
                             continue
                         # segment into words to match UD segmentation
-                        doc_text = process_doc_text_eu(doc_text)
+                        doc_text = process_doc_text(
+                            lang="eu",
+                            text=doc_text,
+                        )
                         # remove empty lines
                         doc_text = "\n".join(
                             [
@@ -232,10 +233,6 @@ def make_stats_file(
     verbose: bool,
     seed: int,
 ) -> None:
-    if lang not in ADMISSIBLE_LANGS:
-        raise ValueError(
-            f"Language must be one of {ADMISSIBLE_LANGS}, got {lang} instead"
-        )
     outfile_stats = Path(
         f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}_stats.json"
     )

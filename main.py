@@ -3,8 +3,9 @@ import warnings
 
 warnings.simplefilter("ignore", category=FutureWarning)
 
-from scripts.constants import (  # ruff:ignore[module-import-not-at-top-of-file]
+from config import (  # ruff:ignore[module-import-not-at-top-of-file]
     ADMISSIBLE_LANGS,
+    CORPUS_SIZE,
 )
 from scripts.corpus_creation import (  # ruff:ignore[module-import-not-at-top-of-file]
     make_corpus,
@@ -18,11 +19,12 @@ def parse_args():
         "--lang",
         type=str,
         choices=ADMISSIBLE_LANGS,
+        required=True,
     )
     parser.add_argument(
         "--corpus-size",
         type=int,
-        default=100_000_000,
+        default=CORPUS_SIZE,
     )
     parser.add_argument(
         "-o",

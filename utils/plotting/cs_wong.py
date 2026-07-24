@@ -9,7 +9,7 @@ names: list[str] = [
     "yellow",
     "blue",
     "vermillion",
-    "reddish_purple"
+    "reddish_purple",
 ]
 rgbs: list[tuple[int, int, int]] = [
     (0, 0, 0),
@@ -19,6 +19,6 @@ rgbs: list[tuple[int, int, int]] = [
     (240, 228, 66),
     (0, 114, 178),
     (213, 94, 0),
-    (204, 121, 167)
+    (204, 121, 167),
 ]
 dictionary: dict[str, tuple[int, int, int]] = dict(zip(names, rgbs))

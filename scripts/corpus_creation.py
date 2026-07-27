@@ -9,10 +9,10 @@ from string import Template
 
 import hanzidentifier
 import numpy as np
+import stanza
 from tqdm import tqdm
 
 from config import ADMISSIBLE_YEARS
-from scripts.pipelines import make_pipeline
 from utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
@@ -33,6 +33,37 @@ NON_NEWS_SOURCES_EU = {
     "sarean",
     "wikipedia",
 }
+
+
+def _make_pipeline(
+    lang: str,
+) -> stanza.Pipeline:
+    if lang == "en":
+        return stanza.Pipeline(
+            "en",
+            package="ewt",
+            processors="tokenize,mwt",
+            tokenize_no_ssplit=True,
+            verbose=False,
+        )
+    elif lang == "zh":
+        return stanza.Pipeline(
+            "zh-hans",
+            package="gsdsimp",
+            processors="tokenize",
+            tokenize_no_ssplit=True,
+            verbose=False,
+        )
+    elif lang == "eu":
+        return stanza.Pipeline(
+            "eu",
+            package="bdt",
+            processors="tokenize",
+            tokenize_no_ssplit=True,
+            verbose=False,
+        )
+    else:
+        raise ValueError(f"Unsupported language: {lang}")
 
 
 def _get_line_iter(
@@ -123,8 +154,10 @@ def _get_year_month_text_source(
 def _process_doc_text(
     lang: str,
     text: str,
+    pipeline: stanza.Pipeline | None,
 ) -> str:
-    pipeline = make_pipeline(lang)
+    if pipeline is None:
+        pipeline = _make_pipeline(lang)
     tokenized_lines = []
     for line in text.splitlines():
         if not line.strip():
@@ -162,6 +195,8 @@ def make_corpus(
         return
     corpus_size_per_year = corpus_size // len(ADMISSIBLE_YEARS[lang])
     corpus_size_per_month = corpus_size_per_year // 12
+    pipeline = _make_pipeline(lang)
+    doc_source_out = _get_doc_source_out(lang)
     try:
         with open(outfile_corpus, "w", encoding="utf-8") as f_out:
             # initialize word counts for each year-month combination
@@ -171,16 +206,18 @@ def make_corpus(
                     ADMISSIBLE_YEARS[lang], range(12)
                 )
             }
+            month_is_complete: dict[tuple[str, str], bool] = {
+                yyyy_mm: False for yyyy_mm in word_counts_by_yyyy_mm.keys()
+            }
+            n_completed_months = 0
+            n_total_months = len(word_counts_by_yyyy_mm)
             line_iter = _get_line_iter(lang=lang, verbose=verbose)
             with tqdm(
                 desc="Collecting corpus", unit=" words", disable=not verbose
             ) as pbar:
                 for line in line_iter:
                     # early stopping if all months have enough words
-                    if (
-                        min(word_counts_by_yyyy_mm.values())
-                        >= corpus_size_per_month
-                    ):
+                    if n_completed_months == n_total_months:
                         break
                     if not line:
                         continue
@@ -228,6 +265,7 @@ def make_corpus(
                     doc_text = _process_doc_text(
                         lang=lang,
                         text=doc_text,
+                        pipeline=pipeline,
                     )
                     # remove empty lines
                     doc_text = "\n".join(
@@ -238,7 +276,6 @@ def make_corpus(
                         ]
                     ).rstrip("\n")
                     doc_n_words = len(doc_text.split())
-                    doc_source_out = _get_doc_source_out(lang)
                     data_to_write = {
                         "text": doc_text,
                         "n_words": doc_n_words,
@@ -247,7 +284,15 @@ def make_corpus(
                         "year": doc_year,
                         "month": doc_month,
                     }
-                    word_counts_by_yyyy_mm[doc_year, doc_month] += doc_n_words
+                    yyyy_mm_key = (doc_year, doc_month)
+                    word_counts_by_yyyy_mm[yyyy_mm_key] += doc_n_words
+                    if (
+                        not month_is_complete[yyyy_mm_key]
+                        and word_counts_by_yyyy_mm[yyyy_mm_key]
+                        >= corpus_size_per_month
+                    ):
+                        month_is_complete[yyyy_mm_key] = True
+                        n_completed_months += 1
                     f_out.write(
                         json.dumps(
                             data_to_write,
@@ -298,11 +343,20 @@ def make_stats_file(
                 "`make_corpus` first"
             )
         with open(corpus_path, "r", encoding="utf-8") as f_in:
-            docs = [json.loads(line) for line in f_in.read().splitlines()]
-        n_words_by_docs = [doc["n_words"] for doc in docs]
+            n_words_by_docs: list[int] = []
+            n_docs = 0
+            n_words = 0
+            for line in f_in:
+                doc = json.loads(line)
+                doc_n_words = int(doc["n_words"])
+                n_words_by_docs.append(doc_n_words)
+                n_docs += 1
+                n_words += doc_n_words
+        if not n_words_by_docs:
+            raise ValueError(f"Corpus file {corpus_path} is empty")
         data = {
-            "n_docs": len(docs),
-            "n_words": sum(n_words_by_docs),
+            "n_docs": n_docs,
+            "n_words": n_words,
             "n_words_by_docs": {
                 "mean": float(np.around(np.mean(n_words_by_docs), 4)),
                 "std": float(np.around(np.std(n_words_by_docs), 4)),

@@ -1,6 +1,9 @@
 import base64
 import gzip
+import itertools
 import json
+import warnings
+from collections.abc import Iterable
 from pathlib import Path
 from string import Template
 
@@ -32,7 +35,92 @@ NON_NEWS_SOURCES_EU = {
 }
 
 
-def process_doc_text(
+def _get_line_iter(
+    lang: str,
+    verbose: bool,
+) -> Iterable[str]:
+    if lang in {"en", "zh"}:
+        for year in ADMISSIBLE_YEARS[lang]:
+            archive_file = Path(
+                f"data/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
+            )
+            if not archive_file.exists():
+                url_template = URLS[lang]
+                assert isinstance(url_template, Template)
+                url = url_template.substitute(year=year)
+                download_archive(url=url, archive_file=archive_file)
+            with gzip.open(
+                archive_file,
+                "rt",
+                encoding="utf-8",
+            ) as f_in:
+                yield from f_in
+    elif lang == "eu":
+        extracted_jsonl = Path(
+            "data/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
+        )
+        if extracted_jsonl.exists():
+            if verbose:
+                tqdm.write(f"Found extracted corpus at {extracted_jsonl}")
+        else:
+            archive_file = Path(
+                "data/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
+            )
+            if not archive_file.exists():
+                url = URLS[lang]
+                assert isinstance(url, str)
+                download_archive(url=url, archive_file=archive_file)
+            if verbose:
+                tqdm.write("Extracting JSONL-corpus...")
+            extracted_jsonl = extract_jsonl_from_tar_bz2(
+                archive_file=archive_file,
+                remove_archive=True,
+            )
+            if verbose:
+                tqdm.write("Finished extracting JSONL-corpus")
+        with open(extracted_jsonl, "r", encoding="utf-8") as f_in:
+            yield from f_in
+    else:
+        raise ValueError(f"Unsupported language: {lang}")
+
+
+def _get_year_month_text_source(
+    line: str,
+    lang: str,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    if lang in {"en", "zh"}:
+        cols = line.rstrip("\n").split("\t")
+        doc_year, doc_month, doc_text, doc_source = (
+            cols[0][0:4],
+            cols[0][4:6],
+            None,
+            None,
+        )
+        # decode base64-text only if year and month are valid
+        if doc_year is not None and doc_month is not None:
+            doc_text = base64.b64decode(cols[2]).decode(
+                "utf-8",
+                errors="strict",
+            )
+    elif lang == "eu":
+        try:
+            doc = json.loads(line)
+        except json.JSONDecodeError:
+            return None, None, None, None
+        doc_year, doc_month, doc_text, doc_source = (
+            str(doc.get("year")),
+            str(doc.get("month")),
+            doc.get("text"),
+            doc.get("source"),
+        )
+    else:
+        raise ValueError(f"Unsupported language: {lang}")
+    # pad year and month with leading zeros to length 4 and 2, respectively
+    doc_year, doc_month = doc_year.zfill(4), doc_month.zfill(2)
+    return doc_year, doc_month, doc_text, doc_source
+
+
+def _process_doc_text(
     lang: str,
     text: str,
 ) -> str:
@@ -48,181 +136,142 @@ def process_doc_text(
     return "\n".join(tokenized_lines)
 
 
+def _get_doc_source_out(
+    lang: str,
+) -> str:
+    if lang in {"en", "zh"}:
+        return f"wmt-news-crawl-{lang}"
+    elif lang == "eu":
+        return "euscrawl"
+    else:
+        raise ValueError(f"Unsupported language: {lang}")
+
+
 def make_corpus(
     lang: str,
     corpus_size: int,
     overwrite: bool,
     verbose: bool,
-    seed: int = 42,
 ) -> None:
-    outfile_corpus = Path(
-        f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}.jsonl"
-    )
+    outfile_corpus = Path(f"data/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
     if outfile_corpus.exists() and not overwrite:
         if verbose:
-            print(f"Found corpus file at {outfile_corpus}; not overwriting")
+            tqdm.write(
+                f"Found corpus file at {outfile_corpus}; not overwriting"
+            )
         return
-    rng = np.random.default_rng(seed)
     corpus_size_per_year = corpus_size // len(ADMISSIBLE_YEARS[lang])
-    if lang in {"en", "zh"}:
-        try:
-            word_count_total = 0
-            with open(outfile_corpus, "w", encoding="utf-8") as f_out:
-                for year in ADMISSIBLE_YEARS[lang]:
-                    if word_count_total >= corpus_size:
-                        break
-                    archive_file = Path(
-                        f"data/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
-                    )
-                    if not archive_file.exists():
-                        url_template = URLS[lang]
-                        assert isinstance(url_template, Template)
-                        url = url_template.substitute(year=year)
-                        download_archive(url=url, archive_file=archive_file)
-                    with gzip.open(
-                        archive_file,
-                        "rt",
-                        encoding="utf-8",
-                    ) as f_in:
-                        lines = (
-                            f_in.readlines()
-                        )  # TODO: avoid this; doc is chronological in months..
-                        rng.shuffle(lines)
-                        word_count_year = 0
-                        for line in tqdm(
-                            lines, desc=f"Processing year {year}"
-                        ):
-                            if word_count_total >= corpus_size or (
-                                word_count_year >= corpus_size_per_year
-                                and year != ADMISSIBLE_YEARS[lang][-1]
-                            ):
-                                break
-                            # extract document text
-                            cols = line.rstrip("\n").split("\t")
-                            doc_text = base64.b64decode(cols[2]).decode(
-                                "utf-8",
-                                errors="strict",
-                            )
-                            # skip non-simplified Chinese documents
-                            if (
-                                lang == "zh"
-                                and not hanzidentifier.is_simplified(doc_text)
-                            ):
-                                continue
-                            # segment into words to match UD segmentation
-                            doc_text = process_doc_text(
-                                lang=lang,
-                                text=doc_text,
-                            )
-                            # remove empty lines
-                            doc_text = "\n".join(
-                                [
-                                    line
-                                    for line in doc_text.split("\n")
-                                    if line.strip()
-                                ]
-                            ).rstrip("\n")
-                            n_words = sum(
-                                len(line.split())
-                                for line in doc_text.splitlines()
-                            )
-                            data_to_write = {
-                                "text": doc_text,
-                                "n_words": len(doc_text.split()),
-                                "language": lang,
-                                "source": f"wmt-news-crawl-{lang}",
-                                "year": year,
-                            }
-                            f_out.write(
-                                json.dumps(
-                                    data_to_write,
-                                    ensure_ascii=False,
-                                )
-                                + "\n"
-                            )
-                            word_count_total += n_words
-                            word_count_year += n_words
-        except BaseException:
-            outfile_corpus.unlink(missing_ok=True)
-            raise
-    if lang == "eu":
-        try:
-            word_count_total = 0
-            with open(outfile_corpus, "w", encoding="utf-8") as f_out:
-                extracted_jsonl = Path(
-                    "data/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
+    corpus_size_per_month = corpus_size_per_year // 12
+    try:
+        with open(outfile_corpus, "w", encoding="utf-8") as f_out:
+            # initialize word counts for each year-month combination
+            word_counts_by_yyyy_mm: dict[tuple[str, str], int] = {
+                (year.zfill(4), str(month + 1).zfill(2)): 0
+                for year, month in itertools.product(
+                    ADMISSIBLE_YEARS[lang], range(12)
                 )
-                if extracted_jsonl.exists():
-                    if verbose:
-                        print(f"Found extracted corpus at {extracted_jsonl}")
-                else:
-                    archive_file = Path(
-                        "data/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
+            }
+            line_iter = _get_line_iter(lang=lang, verbose=verbose)
+            with tqdm(
+                desc="Collecting corpus", unit=" words", disable=not verbose
+            ) as pbar:
+                for line in line_iter:
+                    # early stopping if all months have enough words
+                    if (
+                        min(word_counts_by_yyyy_mm.values())
+                        >= corpus_size_per_month
+                    ):
+                        break
+                    if not line:
+                        continue
+                    # extract document data
+                    doc_year, doc_month, doc_text, doc_source_in = (
+                        _get_year_month_text_source(
+                            line=line,
+                            lang=lang,
+                        )
                     )
-                    if not archive_file.exists():
-                        url = URLS["eu"]
-                        assert isinstance(url, str)
-                        download_archive(url=url, archive_file=archive_file)
-                    if verbose:
-                        print("Extracting JSONL-corpus...")
-                    extracted_jsonl = extract_jsonl_from_tar_bz2(
-                        archive_file=archive_file,
-                        remove_archive=True,
+                    # skip docs with non-admissible year
+                    if doc_year not in ADMISSIBLE_YEARS[lang]:
+                        continue
+                    # skip line if year, month or text is not valid
+                    if any(
+                        el is None
+                        for el in (
+                            doc_year,
+                            doc_month,
+                            doc_text,
+                        )
+                    ):
+                        continue
+                    # skip line if month total already achieved
+                    assert (
+                        doc_year is not None
+                        and doc_month is not None
+                        and doc_text is not None
                     )
-                    if verbose:
-                        print("Finished extracting JSONL-corpus")
-                with open(extracted_jsonl, "r", encoding="utf-8") as f_in:
-                    for line in f_in:
-                        if word_count_total >= corpus_size:
-                            break
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            doc = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if doc["source"] in NON_NEWS_SOURCES_EU:
-                            continue
-                        doc_text = doc.get("text")
-                        if not isinstance(doc_text, str):
-                            continue
-                        # segment into words to match UD segmentation
-                        doc_text = process_doc_text(
-                            lang="eu",
-                            text=doc_text,
+                    if (
+                        word_counts_by_yyyy_mm[doc_year, doc_month]
+                        >= corpus_size_per_month
+                    ):
+                        continue
+                    # skip non-simplified Chinese documents
+                    if lang == "zh" and not hanzidentifier.is_simplified(
+                        doc_text
+                    ):
+                        continue
+                    # skip non-news Basque documents
+                    if lang == "eu" and doc_source_in in NON_NEWS_SOURCES_EU:
+                        continue
+                    # segment into words to match UD segmentation
+                    assert doc_text is not None
+                    doc_text = _process_doc_text(
+                        lang=lang,
+                        text=doc_text,
+                    )
+                    # remove empty lines
+                    doc_text = "\n".join(
+                        [
+                            line
+                            for line in doc_text.splitlines()
+                            if line.strip()
+                        ]
+                    ).rstrip("\n")
+                    doc_n_words = len(doc_text.split())
+                    doc_source_out = _get_doc_source_out(lang)
+                    data_to_write = {
+                        "text": doc_text,
+                        "n_words": doc_n_words,
+                        "language": lang,
+                        "source": doc_source_out,
+                        "year": doc_year,
+                        "month": doc_month,
+                    }
+                    word_counts_by_yyyy_mm[doc_year, doc_month] += doc_n_words
+                    f_out.write(
+                        json.dumps(
+                            data_to_write,
+                            ensure_ascii=False,
                         )
-                        # remove empty lines
-                        doc_text = "\n".join(
-                            [
-                                line
-                                for line in doc_text.split("\n")
-                                if line.strip()
-                            ]
-                        ).rstrip("\n")
-                        n_words = sum(
-                            len(line.split()) for line in doc_text.splitlines()
-                        )
-                        data_to_write = {
-                            "text": doc_text,
-                            "n_words": len(doc_text.split()),
-                            "language": lang,
-                            "source": "euscrawl",
-                            "year": doc.get("year", "N/A"),
-                        }
-                        f_out.write(
-                            json.dumps(
-                                data_to_write,
-                                ensure_ascii=False,
-                            )
-                            + "\n"
-                        )
-                        word_count_total += n_words
-        except BaseException:
-            outfile_corpus.unlink(missing_ok=True)
-            raise
-    if verbose:
-        print(f"Saved corpus to {outfile_corpus}")
+                        + "\n"
+                    )
+                    pbar.update(doc_n_words)
+            if verbose:
+                tqdm.write(f"Saved corpus to {outfile_corpus}")
+            for year, month in word_counts_by_yyyy_mm.keys():
+                if (
+                    wc := word_counts_by_yyyy_mm[year, month]
+                ) < corpus_size_per_month:
+                    warnings.warn(
+                        (
+                            f"Word count for {year}-{month} is {wc}, which is "
+                            f"less than {corpus_size_per_month}"
+                        ),
+                        category=UserWarning,
+                    )
+    except BaseException:
+        outfile_corpus.unlink(missing_ok=True)
+        raise
     return
 
 
@@ -231,21 +280,18 @@ def make_stats_file(
     corpus_size: int,
     overwrite: bool,
     verbose: bool,
-    seed: int,
 ) -> None:
     outfile_stats = Path(
-        f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}_stats.json"
+        f"data/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
     )
     if outfile_stats.exists() and not overwrite:
         if verbose:
-            print(
+            tqdm.write(
                 f"Found line length stats at {outfile_stats}; not overwriting"
             )
         return
     try:
-        corpus_path = Path(
-            f"data/{lang}/corpus_{lang}_{corpus_size:_}_seed_{seed}.jsonl"
-        )
+        corpus_path = Path(f"data/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
         if not corpus_path.exists():
             raise FileNotFoundError(
                 f"Corpus file {corpus_path} not found; make sure to run "
@@ -273,5 +319,5 @@ def make_stats_file(
         outfile_stats.unlink(missing_ok=True)
         raise
     if verbose:
-        print(f"Saved line length stats to {outfile_stats}")
+        tqdm.write(f"Saved line length stats to {outfile_stats}")
     return

@@ -36,12 +36,6 @@ def parse_args():
         "--verbose",
         action="store_true",
     )
-    parser.add_argument(
-        "-s",
-        "--seed",
-        type=int,
-        default=42,
-    )
     return parser.parse_args()
 
 
@@ -50,21 +44,18 @@ def run(
     corpus_size: int,
     overwrite: bool,
     verbose: bool,
-    seed: int,
 ) -> None:
     make_corpus(
         lang=lang,
         corpus_size=corpus_size,
         overwrite=overwrite,
         verbose=verbose,
-        seed=seed,
     )
     make_stats_file(
         lang=lang,
         corpus_size=corpus_size,
         overwrite=overwrite,
         verbose=verbose,
-        seed=seed,
     )
 
 
@@ -74,7 +65,6 @@ def main(args):
         corpus_size=args.corpus_size,
         overwrite=args.overwrite,
         verbose=args.verbose,
-        seed=args.seed,
     )
 
 

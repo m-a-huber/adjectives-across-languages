@@ -12,7 +12,7 @@ def make_pipeline(
             tokenize_no_ssplit=True,
             verbose=False,
         )
-    if lang == "zh":
+    elif lang == "zh":
         return stanza.Pipeline(
             "zh-hans",
             package="gsdsimp",
@@ -20,7 +20,7 @@ def make_pipeline(
             tokenize_no_ssplit=True,
             verbose=False,
         )
-    if lang == "eu":
+    elif lang == "eu":
         return stanza.Pipeline(
             "eu",
             package="bdt",

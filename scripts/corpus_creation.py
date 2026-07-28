@@ -371,6 +371,7 @@ def make_stats_file(
                 "max": int(np.max(n_words_by_docs)),
             },
         }
+        outfile_stats.parent.mkdir(parents=True, exist_ok=True)
         with open(outfile_stats, "w", encoding="utf-8") as f_out:
             json.dump(stats, f_out, indent=2)
     except BaseException:

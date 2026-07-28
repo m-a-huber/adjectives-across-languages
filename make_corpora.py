@@ -14,27 +14,35 @@ from scripts.corpus_creation import (  # ruff:ignore[module-import-not-at-top-of
 
 
 def parse_args():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description=(
+            "Create training corpora and their corresponding statistics files"
+        )
+    )
     parser.add_argument(
         "--lang",
         type=str,
         choices=ADMISSIBLE_LANGS,
         required=True,
+        help="Language of corpus to create",
     )
     parser.add_argument(
         "--corpus-size",
         type=int,
         default=CORPUS_SIZE,
+        help="Size of training corpus to create (number of tokens)",
     )
     parser.add_argument(
         "-o",
         "--overwrite",
         action="store_true",
+        help="Overwrite existing files",
     )
     parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
+        help="Verbose output",
     )
     return parser.parse_args()
 

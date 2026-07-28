@@ -3,21 +3,25 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import conllu
 from tqdm import tqdm
 
 from config import DATA_DIR
+from utils.ud_downloader import TREEBANKS, UD_RELEASE, download_ud_treebank
 
-UD_PATHS_BY_LANG: dict[str, dict[str, str]] = {
+UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
     "en": {
-        split: f"UD_English-EWT/en_ewt-ud-{split}.conllu"
+        split: Path(f"{DATA_DIR}/en/UD_English-EWT/en_ewt-ud-{split}.conllu")
         for split in ("train", "dev", "test")
     },
     "zh": {
-        split: f"UD_Chinese-GSDSimp/zh_gsdsimp-ud-{split}.conllu"
+        split: Path(
+            f"{DATA_DIR}/zh/UD_Chinese-GSDSimp/zh_gsdsimp-ud-{split}.conllu"
+        )
         for split in ("train", "dev", "test")
     },
     "eu": {
-        split: f"UD_Basque-BDT/eu_bdt-ud-{split}.conllu"
+        split: Path(f"{DATA_DIR}/eu/UD_Basque-BDT/eu_bdt-ud-{split}.conllu")
         for split in ("train", "dev", "test")
     },
 }
@@ -36,33 +40,6 @@ class CoverageMetrics:
     top_oov_types: list[tuple[str, int]]
 
 
-def _resolve_training_corpus(
-    lang: str,
-    corpus_size: int,
-) -> Path:
-    return Path(DATA_DIR) / lang / f"corpus_{lang}_{corpus_size:_}.jsonl"
-
-
-def _resolve_ud_paths(
-    lang: str,
-    ud_splits: list[str],
-) -> dict[str, Path]:
-    lang_map = UD_PATHS_BY_LANG[lang]
-    out: dict[str, Path] = {}
-    for split in ud_splits:
-        rel = lang_map[split]
-        out[split] = Path(DATA_DIR) / lang / rel
-    return out
-
-
-def _selected_splits(
-    ud_split_arg: str,
-) -> list[str]:
-    if ud_split_arg == "all":
-        return ["train", "dev", "test"]
-    return [ud_split_arg]
-
-
 def _load_training_counts(
     corpus_path: Path,
 ) -> tuple[Counter[str], int]:
@@ -74,16 +51,12 @@ def _load_training_counts(
             if not row:
                 continue
             try:
-                record = json.loads(row)
+                doc = json.loads(row)
             except json.JSONDecodeError as exc:
                 raise ValueError(
                     f"Invalid JSON in {corpus_path} at line {line_no}: {exc}"
                 ) from exc
-            if "text" not in record:
-                raise ValueError(
-                    f"Missing 'text' field in {corpus_path} at line {line_no}"
-                )
-            text = record["text"]
+            text = doc.get("text")
             if not isinstance(text, str):
                 raise ValueError(
                     f"Non-string 'text' in {corpus_path} at line {line_no}"
@@ -100,23 +73,43 @@ def _load_ud_counts(
     token_counts: Counter[str] = Counter()
     total_tokens = 0
     with open(conllu_path, "r", encoding="utf-8") as f_in:
-        for line_no, line in enumerate(f_in, start=1):
-            row = line.rstrip("\n")
-            if not row or row.startswith("#"):
-                continue
-            cols = row.split("\t")
-            if len(cols) < 2:
-                raise ValueError(
-                    f"Malformed CoNLL-U row in {conllu_path} "
-                    f"at line {line_no}: "
-                    f"expected >= 2 columns"
-                )
-            token_id, form = cols[0], cols[1]
-            if "-" in token_id or "." in token_id:
-                continue
-            token_counts[form] += 1
-            total_tokens += 1
+        for sentence in conllu.parse_incr(f_in):
+            for token in sentence:
+                token_id = token.get("id")
+                form = token.get("form")
+                if not isinstance(token_id, int):
+                    continue
+                if not isinstance(form, str):
+                    raise ValueError(
+                        f"Non-string FORM encountered in {conllu_path}"
+                    )
+                token_counts[form] += 1
+                total_tokens += 1
     return token_counts, total_tokens
+
+
+def _ensure_ud_treebank(
+    lang: str,
+    ud_paths: dict[str, Path],
+    verbose: bool,
+) -> None:
+    treebank = TREEBANKS[lang]
+    destination = Path(DATA_DIR) / lang
+    treebank_dir = destination / treebank
+    if not treebank_dir.exists():
+        download_ud_treebank(
+            treebank=treebank,
+            destination=destination,
+            release=UD_RELEASE,
+            verbose=verbose,
+        )
+    missing_ud = [path for path in ud_paths.values() if not path.exists()]
+    if missing_ud:
+        missing_joined = ", ".join(str(path) for path in missing_ud)
+        raise FileNotFoundError(
+            f"Expected UD files are missing after availability check: "
+            f"{missing_joined}"
+        )
 
 
 def _compute_metrics(
@@ -130,18 +123,15 @@ def _compute_metrics(
     covered_token_count = sum(
         count for token, count in ud_counts.items() if token in train_vocab
     )
-
     ud_token_count = sum(ud_counts.values())
     ud_type_count = len(ud_types)
     covered_ud_type_count = len(covered_types)
-
     token_coverage = (
         covered_token_count / ud_token_count if ud_token_count else 0.0
     )
     type_coverage = (
         covered_ud_type_count / ud_type_count if ud_type_count else 0.0
     )
-
     oov_counts = Counter(
         {
             token: count
@@ -153,7 +143,6 @@ def _compute_metrics(
         oov_counts.items(),
         key=lambda x: (-x[1], x[0]),
     )[:top_k_oov]
-
     return CoverageMetrics(
         split=split,
         ud_token_count=ud_token_count,
@@ -208,15 +197,16 @@ def compute_coverage(
     verbose: bool,
 ) -> None:
     if freq_thresh < 1:
-        raise ValueError("--min-train-freq must be >= 1")
+        raise ValueError("freq_thresh must be >= 1")
     if top_k_oov < 1:
-        raise ValueError("--top-k-oov must be >= 1")
-
-    splits = _selected_splits(ud_split)
-    training_path = _resolve_training_corpus(lang, corpus_size)
-    ud_paths = _resolve_ud_paths(lang, splits)
+        raise ValueError("top_k_oov must be >= 1")
+    splits = ["train", "dev", "test"] if ud_split == "all" else [ud_split]
+    training_path = Path(
+        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+    )
+    ud_paths = {split: UD_PATHS_BY_LANG[lang][split] for split in splits}
     outfile_coverage = Path(
-        f"{DATA_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_minfreq_{freq_thresh}.json"
+        f"{DATA_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_freq_thresh_{freq_thresh}.json"
     )
     if outfile_coverage.exists() and not overwrite:
         if verbose:
@@ -231,12 +221,7 @@ def compute_coverage(
             raise FileNotFoundError(
                 f"Training corpus not found at {training_path}"
             )
-        missing_ud = [path for path in ud_paths.values() if not path.exists()]
-        if missing_ud:
-            missing_joined = ", ".join(str(p) for p in missing_ud)
-            raise FileNotFoundError(
-                f"Probing corpora not found at {missing_joined}"
-            )
+        _ensure_ud_treebank(lang=lang, ud_paths=ud_paths, verbose=verbose)
         if verbose:
             tqdm.write("Finished loading training and probing corpora")
         training_counts, training_token_count = _load_training_counts(

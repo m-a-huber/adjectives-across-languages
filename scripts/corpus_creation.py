@@ -12,7 +12,7 @@ import numpy as np
 import stanza
 from tqdm import tqdm
 
-from config import ADMISSIBLE_YEARS
+from config import ADMISSIBLE_YEARS, DATA_DIR
 from utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
@@ -73,7 +73,7 @@ def _get_line_iter(
     if lang in {"en", "zh"}:
         for year in ADMISSIBLE_YEARS[lang]:
             archive_file = Path(
-                f"data/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
+                f"{DATA_DIR}/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
             )
             if not archive_file.exists():
                 url_template = URLS[lang]
@@ -88,14 +88,14 @@ def _get_line_iter(
                 yield from f_in
     elif lang == "eu":
         extracted_jsonl = Path(
-            "data/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
+            f"{DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
         )
         if extracted_jsonl.exists():
             if verbose:
                 tqdm.write(f"Found extracted corpus at {extracted_jsonl}")
         else:
             archive_file = Path(
-                "data/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
+                f"{DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
             )
             if not archive_file.exists():
                 url = URLS[lang]
@@ -186,7 +186,9 @@ def make_corpus(
     overwrite: bool,
     verbose: bool,
 ) -> None:
-    outfile_corpus = Path(f"data/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
+    outfile_corpus = Path(
+        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+    )
     if outfile_corpus.exists() and not overwrite:
         if verbose:
             tqdm.write(
@@ -327,7 +329,7 @@ def make_stats_file(
     verbose: bool,
 ) -> None:
     outfile_stats = Path(
-        f"data/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
+        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
     )
     if outfile_stats.exists() and not overwrite:
         if verbose:
@@ -336,7 +338,9 @@ def make_stats_file(
             )
         return
     try:
-        corpus_path = Path(f"data/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
+        corpus_path = Path(
+            f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+        )
         if not corpus_path.exists():
             raise FileNotFoundError(
                 f"Corpus file {corpus_path} not found; make sure to run "
@@ -354,7 +358,7 @@ def make_stats_file(
                 n_words += doc_n_words
         if not n_words_by_docs:
             raise ValueError(f"Corpus file {corpus_path} is empty")
-        data = {
+        stats = {
             "n_docs": n_docs,
             "n_words": n_words,
             "n_words_by_docs": {
@@ -368,7 +372,7 @@ def make_stats_file(
             },
         }
         with open(outfile_stats, "w", encoding="utf-8") as f_out:
-            json.dump(data, f_out, indent=2)
+            json.dump(stats, f_out, indent=2)
     except BaseException:
         outfile_stats.unlink(missing_ok=True)
         raise

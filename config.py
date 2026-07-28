@@ -1,3 +1,5 @@
+DATA_DIR: str = "data"
+
 CORPUS_SIZE: int = 50_000_000
 
 ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "zh", "eu")

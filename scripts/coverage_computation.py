@@ -1,0 +1,316 @@
+import json
+from collections import Counter
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from tqdm import tqdm
+
+from config import DATA_DIR
+
+UD_PATHS_BY_LANG: dict[str, dict[str, str]] = {
+    "en": {
+        split: f"UD_English-EWT/en_ewt-ud-{split}.conllu"
+        for split in ("train", "dev", "test")
+    },
+    "zh": {
+        split: f"UD_Chinese-GSDSimp/zh_gsdsimp-ud-{split}.conllu"
+        for split in ("train", "dev", "test")
+    },
+    "eu": {
+        split: f"UD_Basque-BDT/eu_bdt-ud-{split}.conllu"
+        for split in ("train", "dev", "test")
+    },
+}
+
+
+@dataclass
+class CoverageMetrics:
+    split: str
+    ud_token_count: int
+    ud_type_count: int
+    covered_ud_token_count: int
+    covered_ud_type_count: int
+    token_coverage: float
+    type_coverage: float
+    oov_type_count: int
+    top_oov_types: list[tuple[str, int]]
+
+
+def _resolve_training_corpus(
+    lang: str,
+    corpus_size: int,
+) -> Path:
+    return Path(DATA_DIR) / lang / f"corpus_{lang}_{corpus_size:_}.jsonl"
+
+
+def _resolve_ud_paths(
+    lang: str,
+    ud_splits: list[str],
+) -> dict[str, Path]:
+    lang_map = UD_PATHS_BY_LANG[lang]
+    out: dict[str, Path] = {}
+    for split in ud_splits:
+        rel = lang_map[split]
+        out[split] = Path(DATA_DIR) / lang / rel
+    return out
+
+
+def _selected_splits(
+    ud_split_arg: str,
+) -> list[str]:
+    if ud_split_arg == "all":
+        return ["train", "dev", "test"]
+    return [ud_split_arg]
+
+
+def _load_training_counts(
+    corpus_path: Path,
+) -> tuple[Counter[str], int]:
+    token_counts: Counter[str] = Counter()
+    total_tokens = 0
+    with open(corpus_path, "r", encoding="utf-8") as f_in:
+        for line_no, line in enumerate(f_in, start=1):
+            row = line.strip()
+            if not row:
+                continue
+            try:
+                record = json.loads(row)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"Invalid JSON in {corpus_path} at line {line_no}: {exc}"
+                ) from exc
+            if "text" not in record:
+                raise ValueError(
+                    f"Missing 'text' field in {corpus_path} at line {line_no}"
+                )
+            text = record["text"]
+            if not isinstance(text, str):
+                raise ValueError(
+                    f"Non-string 'text' in {corpus_path} at line {line_no}"
+                )
+            tokens = text.split()
+            token_counts.update(tokens)
+            total_tokens += len(tokens)
+    return token_counts, total_tokens
+
+
+def _load_ud_counts(
+    conllu_path: Path,
+) -> tuple[Counter[str], int]:
+    token_counts: Counter[str] = Counter()
+    total_tokens = 0
+    with open(conllu_path, "r", encoding="utf-8") as f_in:
+        for line_no, line in enumerate(f_in, start=1):
+            row = line.rstrip("\n")
+            if not row or row.startswith("#"):
+                continue
+            cols = row.split("\t")
+            if len(cols) < 2:
+                raise ValueError(
+                    f"Malformed CoNLL-U row in {conllu_path} "
+                    f"at line {line_no}: "
+                    f"expected >= 2 columns"
+                )
+            token_id, form = cols[0], cols[1]
+            if "-" in token_id or "." in token_id:
+                continue
+            token_counts[form] += 1
+            total_tokens += 1
+    return token_counts, total_tokens
+
+
+def _compute_metrics(
+    split: str,
+    ud_counts: Counter[str],
+    train_vocab: set[str],
+    top_k_oov: int,
+) -> CoverageMetrics:
+    ud_types = set(ud_counts.keys())
+    covered_types = ud_types & train_vocab
+    covered_token_count = sum(
+        count for token, count in ud_counts.items() if token in train_vocab
+    )
+
+    ud_token_count = sum(ud_counts.values())
+    ud_type_count = len(ud_types)
+    covered_ud_type_count = len(covered_types)
+
+    token_coverage = (
+        covered_token_count / ud_token_count if ud_token_count else 0.0
+    )
+    type_coverage = (
+        covered_ud_type_count / ud_type_count if ud_type_count else 0.0
+    )
+
+    oov_counts = Counter(
+        {
+            token: count
+            for token, count in ud_counts.items()
+            if token not in train_vocab
+        }
+    )
+    top_oov = sorted(
+        oov_counts.items(),
+        key=lambda x: (-x[1], x[0]),
+    )[:top_k_oov]
+
+    return CoverageMetrics(
+        split=split,
+        ud_token_count=ud_token_count,
+        ud_type_count=ud_type_count,
+        covered_ud_token_count=covered_token_count,
+        covered_ud_type_count=covered_ud_type_count,
+        token_coverage=token_coverage,
+        type_coverage=type_coverage,
+        oov_type_count=len(oov_counts),
+        top_oov_types=top_oov,
+    )
+
+
+def _print_results_table(
+    training_token_count: int,
+    training_type_count_raw: int,
+    training_type_count_thresholded: int,
+    freq_thresh: int,
+    metrics_by_split: list[CoverageMetrics],
+) -> None:
+    tqdm.write(
+        "Training corpus: "
+        f"tokens={training_token_count:_}, "
+        f"types(raw)={training_type_count_raw:_}, "
+        f"types(freq>={freq_thresh})={training_type_count_thresholded:_}"
+    )
+
+    header = (
+        f"{'split':<8} {'ud_tokens':>12} {'ud_types':>10} "
+        f"{'tok_cov':>9} {'type_cov':>9} {'oov_types':>10}"
+    )
+    tqdm.write(header)
+    tqdm.write("-" * len(header))
+    for metric in metrics_by_split:
+        tqdm.write(
+            f"{metric.split:<8} "
+            f"{metric.ud_token_count:>12_} "
+            f"{metric.ud_type_count:>10_} "
+            f"{metric.token_coverage:>9.2%} "
+            f"{metric.type_coverage:>9.2%} "
+            f"{metric.oov_type_count:>10_}"
+        )
+
+
+def compute_coverage(
+    lang: str,
+    corpus_size: int,
+    ud_split: str,
+    freq_thresh: int,
+    top_k_oov: int,
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    if freq_thresh < 1:
+        raise ValueError("--min-train-freq must be >= 1")
+    if top_k_oov < 1:
+        raise ValueError("--top-k-oov must be >= 1")
+
+    splits = _selected_splits(ud_split)
+    training_path = _resolve_training_corpus(lang, corpus_size)
+    ud_paths = _resolve_ud_paths(lang, splits)
+    outfile_coverage = Path(
+        f"{DATA_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_minfreq_{freq_thresh}.json"
+    )
+    if outfile_coverage.exists() and not overwrite:
+        if verbose:
+            tqdm.write(
+                f"Found coverage stats at {outfile_coverage}; not overwriting"
+            )
+        return
+    try:
+        if verbose:
+            tqdm.write("Loading training and probing corpora...")
+        if not training_path.exists():
+            raise FileNotFoundError(
+                f"Training corpus not found at {training_path}"
+            )
+        missing_ud = [path for path in ud_paths.values() if not path.exists()]
+        if missing_ud:
+            missing_joined = ", ".join(str(p) for p in missing_ud)
+            raise FileNotFoundError(
+                f"Probing corpora not found at {missing_joined}"
+            )
+        if verbose:
+            tqdm.write("Finished loading training and probing corpora")
+        training_counts, training_token_count = _load_training_counts(
+            training_path
+        )
+        training_vocab_raw = set(training_counts.keys())
+        training_vocab_thresholded = {
+            token
+            for token, count in training_counts.items()
+            if count >= freq_thresh
+        }
+        metrics_by_split: list[CoverageMetrics] = []
+        combined_ud_counts: Counter[str] = Counter()
+        for split in splits:
+            ud_path = ud_paths[split]
+            if verbose:
+                tqdm.write(f"Loading UD split '{split}' from {ud_path}")
+            ud_counts, _ = _load_ud_counts(ud_path)
+            combined_ud_counts.update(ud_counts)
+            metrics_by_split.append(
+                _compute_metrics(
+                    split=split,
+                    ud_counts=ud_counts,
+                    train_vocab=training_vocab_thresholded,
+                    top_k_oov=top_k_oov,
+                )
+            )
+        combined_metrics = _compute_metrics(
+            split="combined",
+            ud_counts=combined_ud_counts,
+            train_vocab=training_vocab_thresholded,
+            top_k_oov=top_k_oov,
+        )
+        metrics_for_display = [*metrics_by_split, combined_metrics]
+        _print_results_table(
+            training_token_count=training_token_count,
+            training_type_count_raw=len(training_vocab_raw),
+            training_type_count_thresholded=len(training_vocab_thresholded),
+            freq_thresh=freq_thresh,
+            metrics_by_split=metrics_for_display,
+        )
+        report = {
+            "metadata": {
+                "language": lang,
+                "corpus_size": corpus_size,
+                "ud_split": splits,
+                "freq_thresh": freq_thresh,
+                "top_k_oov": top_k_oov,
+                "case_sensitive": True,
+                "includes_punctuation": True,
+            },
+            "paths": {
+                "training_corpus": str(training_path),
+                "ud_files": {
+                    split: str(path) for split, path in ud_paths.items()
+                },
+                "output": str(outfile_coverage),
+            },
+            "training": {
+                "token_count": training_token_count,
+                "type_count_raw": len(training_vocab_raw),
+                "type_count_thresholded": len(training_vocab_thresholded),
+            },
+            "results": {
+                "splits": {m.split: asdict(m) for m in metrics_by_split},
+                "combined": asdict(combined_metrics),
+            },
+        }
+        outfile_coverage.parent.mkdir(parents=True, exist_ok=True)
+        with open(outfile_coverage, "w", encoding="utf-8") as f_out:
+            json.dump(report, f_out, ensure_ascii=False, indent=2)
+    except BaseException:
+        outfile_coverage.unlink(missing_ok=True)
+        raise
+    if verbose:
+        tqdm.write(f"Saved coverage report to {outfile_coverage}")
+    return

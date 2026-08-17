@@ -142,7 +142,7 @@ def _get_year_month_source(
     line: str,
     lang: str,
 ) -> tuple[str | None, str | None, str | None]:
-    # cheap parse: extracts year/month/source without decoding document text
+    # extracts year/month/source without decoding document text
     if lang in {"en", "zh"}:
         cols = line.rstrip("\n").split("\t")
         doc_year, doc_month, doc_source = cols[0][0:4], cols[0][4:6], None

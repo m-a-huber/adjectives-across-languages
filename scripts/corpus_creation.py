@@ -45,6 +45,7 @@ def _make_pipeline(
             package="ewt",
             processors="tokenize,mwt",
             tokenize_no_ssplit=True,
+            use_gpu=False,
             verbose=False,
         )
     elif lang == "zh":
@@ -53,6 +54,7 @@ def _make_pipeline(
             package="gsdsimp",
             processors="tokenize",
             tokenize_no_ssplit=True,
+            use_gpu=False,
             verbose=False,
         )
     elif lang == "eu":
@@ -61,6 +63,7 @@ def _make_pipeline(
             package="bdt",
             processors="tokenize",
             tokenize_no_ssplit=True,
+            use_gpu=False,
             verbose=False,
         )
     else:

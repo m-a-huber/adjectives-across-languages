@@ -3,7 +3,7 @@ import gzip
 import itertools
 import json
 import warnings
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from pathlib import Path
 from string import Template
 
@@ -17,6 +17,7 @@ from utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
 )
+from utils.exceptions import UnsupportedLanguage
 
 URLS = {
     "en": Template(
@@ -63,30 +64,49 @@ def _make_pipeline(
             verbose=False,
         )
     else:
-        raise ValueError(f"Unsupported language: {lang}")
+        raise UnsupportedLanguage(lang)
+
+
+def _get_line_iter_for_year(
+    lang: str,
+    year: str,
+) -> Generator[str, None, None]:
+    archive_file = Path(
+        f"{DATA_DIR}/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
+    )
+    if not archive_file.exists():
+        url_template = URLS[lang]
+        assert isinstance(url_template, Template)
+        url = url_template.substitute(year=year)
+        download_archive(url=url, archive_file=archive_file)
+    with gzip.open(
+        archive_file,
+        "rt",
+        encoding="utf-8",
+    ) as f_in:
+        yield from f_in
+
+
+def _iter_lines_by_year(
+    lang: str,
+    verbose: bool,
+) -> Iterable[tuple[str | None, Generator[str, None, None]]]:
+    # yields (year, line_iter) pairs so a finished year's archive can be
+    # abandoned without reading the rest of its file
+    if lang in {"en", "zh"}:
+        for year in ADMISSIBLE_YEARS[lang]:
+            yield year, _get_line_iter_for_year(lang=lang, year=year)
+    elif lang == "eu":
+        yield None, _get_line_iter(lang=lang, verbose=verbose)
+    else:
+        raise UnsupportedLanguage(lang)
 
 
 def _get_line_iter(
     lang: str,
     verbose: bool,
-) -> Iterable[str]:
-    if lang in {"en", "zh"}:
-        for year in ADMISSIBLE_YEARS[lang]:
-            archive_file = Path(
-                f"{DATA_DIR}/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
-            )
-            if not archive_file.exists():
-                url_template = URLS[lang]
-                assert isinstance(url_template, Template)
-                url = url_template.substitute(year=year)
-                download_archive(url=url, archive_file=archive_file)
-            with gzip.open(
-                archive_file,
-                "rt",
-                encoding="utf-8",
-            ) as f_in:
-                yield from f_in
-    elif lang == "eu":
+) -> Generator[str, None, None]:
+    if lang == "eu":
         extracted_jsonl = Path(
             f"{DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
         )
@@ -109,46 +129,52 @@ def _get_line_iter(
             )
             if verbose:
                 tqdm.write("Finished extracting JSONL-corpus")
-        with open(extracted_jsonl, "r", encoding="utf-8") as f_in:
+        with open(extracted_jsonl, encoding="utf-8") as f_in:
             yield from f_in
     else:
-        raise ValueError(f"Unsupported language: {lang}")
+        raise UnsupportedLanguage(lang)
 
 
-def _get_year_month_text_source(
+def _get_year_month_source(
     line: str,
     lang: str,
-) -> tuple[str | None, str | None, str | None, str | None]:
+) -> tuple[str | None, str | None, str | None]:
+    # cheap parse: extracts year/month/source without decoding document text
     if lang in {"en", "zh"}:
         cols = line.rstrip("\n").split("\t")
-        doc_year, doc_month, doc_text, doc_source = (
-            cols[0][0:4],
-            cols[0][4:6],
-            None,
-            None,
-        )
-        # decode base64-text only if year and month are valid
-        if doc_year is not None and doc_month is not None:
-            doc_text = base64.b64decode(cols[2]).decode(
-                "utf-8",
-                errors="strict",
-            )
+        doc_year, doc_month, doc_source = cols[0][0:4], cols[0][4:6], None
     elif lang == "eu":
         try:
             doc = json.loads(line)
         except json.JSONDecodeError:
-            return None, None, None, None
-        doc_year, doc_month, doc_text, doc_source = (
+            return None, None, None
+        doc_year, doc_month, doc_source = (
             str(doc.get("year")),
             str(doc.get("month")),
-            doc.get("text"),
             doc.get("source"),
         )
     else:
-        raise ValueError(f"Unsupported language: {lang}")
+        raise UnsupportedLanguage(lang)
     # pad year and month with leading zeros to length 4 and 2, respectively
     doc_year, doc_month = doc_year.zfill(4), doc_month.zfill(2)
-    return doc_year, doc_month, doc_text, doc_source
+    return doc_year, doc_month, doc_source
+
+
+def _get_doc_text(
+    line: str,
+    lang: str,
+) -> str | None:
+    if lang in {"en", "zh"}:
+        cols = line.rstrip("\n").split("\t")
+        return base64.b64decode(cols[2]).decode("utf-8", errors="strict")
+    elif lang == "eu":
+        try:
+            doc = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        return doc.get("text")
+    else:
+        raise UnsupportedLanguage(lang)
 
 
 def _process_doc_text(
@@ -177,7 +203,7 @@ def _get_doc_source_out(
     elif lang == "eu":
         return "euscrawl"
     else:
-        raise ValueError(f"Unsupported language: {lang}")
+        raise UnsupportedLanguage(lang)
 
 
 def make_corpus(
@@ -200,6 +226,7 @@ def make_corpus(
     pipeline = _make_pipeline(lang)
     doc_source_out = _get_doc_source_out(lang)
     try:
+        outfile_corpus.parent.mkdir(parents=True, exist_ok=True)
         with open(outfile_corpus, "w", encoding="utf-8") as f_out:
             # initialize word counts for each year-month combination
             word_counts_by_yyyy_mm: dict[tuple[str, str], int] = {
@@ -208,104 +235,132 @@ def make_corpus(
                     ADMISSIBLE_YEARS[lang], range(12)
                 )
             }
-            month_is_complete: dict[tuple[str, str], bool] = {
-                yyyy_mm: False for yyyy_mm in word_counts_by_yyyy_mm.keys()
-            }
+            month_is_complete: dict[tuple[str, str], bool] = dict.fromkeys(
+                word_counts_by_yyyy_mm.keys(), False
+            )
+            year_is_complete: dict[str, bool] = dict.fromkeys(
+                ADMISSIBLE_YEARS[lang], False
+            )
             n_completed_months = 0
             n_total_months = len(word_counts_by_yyyy_mm)
-            line_iter = _get_line_iter(lang=lang, verbose=verbose)
+            all_done = False
             with tqdm(
-                desc="Collecting corpus", unit=" words", disable=not verbose
+                desc="Collecting corpus",
+                unit=" words",
+                disable=not verbose,
             ) as pbar:
-                for line in line_iter:
-                    # early stopping if all months have enough words
-                    if n_completed_months == n_total_months:
+                for year_key, line_iter in _iter_lines_by_year(
+                    lang=lang, verbose=verbose
+                ):
+                    if all_done:
                         break
-                    if not line:
-                        continue
-                    # extract document data
-                    doc_year, doc_month, doc_text, doc_source_in = (
-                        _get_year_month_text_source(
-                            line=line,
+                    for line in line_iter:
+                        # early stopping if all months have enough words
+                        if n_completed_months == n_total_months:
+                            all_done = True
+                            break
+                        # abandon a year's remaining lines once it's satisfied
+                        if year_key is not None and year_is_complete[year_key]:
+                            break
+                        if not line:
+                            continue
+                        # parse of year/month, without decoding text
+                        doc_year, doc_month, doc_source_in = (
+                            _get_year_month_source(
+                                line=line,
+                                lang=lang,
+                            )
+                        )
+                        # skip docs with non-admissible or invalid year/month
+                        if (
+                            doc_year not in ADMISSIBLE_YEARS[lang]
+                            or doc_month is None
+                        ):
+                            continue
+                        yyyy_mm_key = (doc_year, doc_month)
+                        # skip line if month total already achieved
+                        if (
+                            yyyy_mm_key not in word_counts_by_yyyy_mm
+                            or word_counts_by_yyyy_mm[yyyy_mm_key]
+                            >= corpus_size_per_month
+                        ):
+                            continue
+                        # decode the text
+                        doc_text = _get_doc_text(line=line, lang=lang)
+                        if doc_text is None:
+                            continue
+                        # skip non-simplified Chinese documents
+                        if lang == "zh" and not hanzidentifier.is_simplified(
+                            doc_text
+                        ):
+                            continue
+                        # skip non-news Basque documents
+                        if (
+                            lang == "eu"
+                            and doc_source_in in NON_NEWS_SOURCES_EU
+                        ):
+                            continue
+                        # segment into words to match UD segmentation
+                        doc_text = _process_doc_text(
                             lang=lang,
+                            text=doc_text,
+                            pipeline=pipeline,
                         )
-                    )
-                    # skip docs with non-admissible year
-                    if doc_year not in ADMISSIBLE_YEARS[lang]:
-                        continue
-                    # skip line if year, month or text is not valid
-                    if any(
-                        el is None
-                        for el in (
-                            doc_year,
-                            doc_month,
-                            doc_text,
+                        # remove empty lines
+                        doc_text = "\n".join(
+                            [
+                                line
+                                for line in doc_text.splitlines()
+                                if line.strip()
+                            ]
+                        ).rstrip("\n")
+                        doc_n_words = len(doc_text.split())
+                        data_to_write = {
+                            "text": doc_text,
+                            "n_words": doc_n_words,
+                            "language": lang,
+                            "source": doc_source_out,
+                            "year": doc_year,
+                            "month": doc_month,
+                        }
+                        word_counts_by_yyyy_mm[yyyy_mm_key] += doc_n_words
+                        if (
+                            not month_is_complete[yyyy_mm_key]
+                            and word_counts_by_yyyy_mm[yyyy_mm_key]
+                            >= corpus_size_per_month
+                        ):
+                            month_is_complete[yyyy_mm_key] = True
+                            n_completed_months += 1
+                            if all(
+                                month_is_complete[
+                                    doc_year, str(month + 1).zfill(2)
+                                ]
+                                for month in range(12)
+                            ):
+                                year_is_complete[doc_year] = True
+                        f_out.write(
+                            json.dumps(
+                                data_to_write,
+                                ensure_ascii=False,
+                            )
+                            + "\n"
                         )
-                    ):
-                        continue
-                    # skip line if month total already achieved
-                    assert (
-                        doc_year is not None
-                        and doc_month is not None
-                        and doc_text is not None
-                    )
+                        pbar.update(doc_n_words)
+                    line_iter.close()
                     if (
-                        word_counts_by_yyyy_mm[doc_year, doc_month]
-                        >= corpus_size_per_month
+                        verbose
+                        and year_key is not None
+                        and year_is_complete[year_key]
+                        and not all_done
                     ):
-                        continue
-                    # skip non-simplified Chinese documents
-                    if lang == "zh" and not hanzidentifier.is_simplified(
-                        doc_text
-                    ):
-                        continue
-                    # skip non-news Basque documents
-                    if lang == "eu" and doc_source_in in NON_NEWS_SOURCES_EU:
-                        continue
-                    # segment into words to match UD segmentation
-                    assert doc_text is not None
-                    doc_text = _process_doc_text(
-                        lang=lang,
-                        text=doc_text,
-                        pipeline=pipeline,
-                    )
-                    # remove empty lines
-                    doc_text = "\n".join(
-                        [
-                            line
-                            for line in doc_text.splitlines()
-                            if line.strip()
-                        ]
-                    ).rstrip("\n")
-                    doc_n_words = len(doc_text.split())
-                    data_to_write = {
-                        "text": doc_text,
-                        "n_words": doc_n_words,
-                        "language": lang,
-                        "source": doc_source_out,
-                        "year": doc_year,
-                        "month": doc_month,
-                    }
-                    yyyy_mm_key = (doc_year, doc_month)
-                    word_counts_by_yyyy_mm[yyyy_mm_key] += doc_n_words
-                    if (
-                        not month_is_complete[yyyy_mm_key]
-                        and word_counts_by_yyyy_mm[yyyy_mm_key]
-                        >= corpus_size_per_month
-                    ):
-                        month_is_complete[yyyy_mm_key] = True
-                        n_completed_months += 1
-                    f_out.write(
-                        json.dumps(
-                            data_to_write,
-                            ensure_ascii=False,
+                        tqdm.write(
+                            f"Year {year_key} reached word quota; "
+                            "moving to next year"
                         )
-                        + "\n"
-                    )
-                    pbar.update(doc_n_words)
             if verbose:
                 tqdm.write(f"Saved corpus to {outfile_corpus}")
-            for year, month in word_counts_by_yyyy_mm.keys():
+            for yyyy_mm in word_counts_by_yyyy_mm:
+                year, month = yyyy_mm
                 if (
                     wc := word_counts_by_yyyy_mm[year, month]
                 ) < corpus_size_per_month:
@@ -346,7 +401,7 @@ def make_stats_file(
                 f"Corpus file {corpus_path} not found; make sure to run "
                 "`make_corpus` first"
             )
-        with open(corpus_path, "r", encoding="utf-8") as f_in:
+        with open(corpus_path, encoding="utf-8") as f_in:
             n_words_by_docs: list[int] = []
             n_docs = 0
             n_words = 0

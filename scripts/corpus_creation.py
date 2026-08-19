@@ -1,6 +1,5 @@
 import base64
 import gzip
-import itertools
 import json
 import warnings
 from collections.abc import Generator, Iterable
@@ -224,28 +223,21 @@ def make_corpus(
                 f"Found corpus file at {outfile_corpus}; not overwriting"
             )
         return
-    corpus_size_per_year = corpus_size // len(ADMISSIBLE_YEARS[lang])
-    corpus_size_per_month = corpus_size_per_year // 12
+    years = ADMISSIBLE_YEARS[lang]
+    corpus_size_per_year = corpus_size // len(years)
     pipeline = _make_pipeline(lang)
     doc_source_out = _get_doc_source_out(lang)
     try:
         outfile_corpus.parent.mkdir(parents=True, exist_ok=True)
         with open(outfile_corpus, "w", encoding="utf-8") as f_out:
-            # initialize word counts for each year-month combination
-            word_counts_by_yyyy_mm: dict[tuple[str, str], int] = {
-                (year.zfill(4), str(month + 1).zfill(2)): 0
-                for year, month in itertools.product(
-                    ADMISSIBLE_YEARS[lang], range(12)
-                )
-            }
-            month_is_complete: dict[tuple[str, str], bool] = dict.fromkeys(
-                word_counts_by_yyyy_mm.keys(), False
+            word_counts_by_year: dict[str, int] = dict.fromkeys(years, 0)
+            # quotas can grow when an earlier year's quota is left unmet
+            year_quotas: dict[str, int] = dict.fromkeys(
+                years, corpus_size_per_year
             )
-            year_is_complete: dict[str, bool] = dict.fromkeys(
-                ADMISSIBLE_YEARS[lang], False
-            )
-            n_completed_months = 0
-            n_total_months = len(word_counts_by_yyyy_mm)
+            year_is_complete: dict[str, bool] = dict.fromkeys(years, False)
+            n_completed_years = 0
+            n_total_years = len(years)
             all_done = False
             with tqdm(
                 desc="Collecting corpus",
@@ -258,8 +250,8 @@ def make_corpus(
                     if all_done:
                         break
                     for line in line_iter:
-                        # early stopping if all months have enough words
-                        if n_completed_months == n_total_months:
+                        # early stopping if all years have enough words
+                        if n_completed_years == n_total_years:
                             all_done = True
                             break
                         # abandon a year's remaining lines once it's satisfied
@@ -280,12 +272,10 @@ def make_corpus(
                             or doc_month is None
                         ):
                             continue
-                        yyyy_mm_key = (doc_year, doc_month)
-                        # skip line if month total already achieved
+                        # skip line if year total already achieved
                         if (
-                            yyyy_mm_key not in word_counts_by_yyyy_mm
-                            or word_counts_by_yyyy_mm[yyyy_mm_key]
-                            >= corpus_size_per_month
+                            word_counts_by_year[doc_year]
+                            >= year_quotas[doc_year]
                         ):
                             continue
                         # decode the text
@@ -326,21 +316,14 @@ def make_corpus(
                             "year": doc_year,
                             "month": doc_month,
                         }
-                        word_counts_by_yyyy_mm[yyyy_mm_key] += doc_n_words
+                        word_counts_by_year[doc_year] += doc_n_words
                         if (
-                            not month_is_complete[yyyy_mm_key]
-                            and word_counts_by_yyyy_mm[yyyy_mm_key]
-                            >= corpus_size_per_month
+                            not year_is_complete[doc_year]
+                            and word_counts_by_year[doc_year]
+                            >= year_quotas[doc_year]
                         ):
-                            month_is_complete[yyyy_mm_key] = True
-                            n_completed_months += 1
-                            if all(
-                                month_is_complete[
-                                    doc_year, str(month + 1).zfill(2)
-                                ]
-                                for month in range(12)
-                            ):
-                                year_is_complete[doc_year] = True
+                            year_is_complete[doc_year] = True
+                            n_completed_years += 1
                         f_out.write(
                             json.dumps(
                                 data_to_write,
@@ -350,27 +333,39 @@ def make_corpus(
                         )
                         pbar.update(doc_n_words)
                     line_iter.close()
-                    if (
-                        verbose
-                        and year_key is not None
-                        and year_is_complete[year_key]
-                        and not all_done
-                    ):
-                        tqdm.write(
-                            f"Year {year_key} reached word quota; "
-                            "moving to next year"
+                    if year_key is not None and not all_done:
+                        # carry over any unmet quota to the next year
+                        deficit = (
+                            year_quotas[year_key]
+                            - word_counts_by_year[year_key]
                         )
+                        if deficit > 0:
+                            year_index = years.index(year_key)
+                            if year_index + 1 < len(years):
+                                next_year = years[year_index + 1]
+                                year_quotas[next_year] += deficit
+                        if verbose:
+                            reason = (
+                                "reached word quota"
+                                if year_is_complete[year_key]
+                                else "exhausted before reaching word quota"
+                            )
+                            tqdm.write(
+                                f"Year {year_key} {reason} "
+                                f"({word_counts_by_year[year_key]}/"
+                                f"{year_quotas[year_key]} words); "
+                                "moving to next year"
+                            )
             if verbose:
                 tqdm.write(f"Saved corpus to {outfile_corpus}")
-            for yyyy_mm in word_counts_by_yyyy_mm:
-                year, month = yyyy_mm
-                if (
-                    wc := word_counts_by_yyyy_mm[year, month]
-                ) < corpus_size_per_month:
+            for year in years:
+                if (word_count := word_counts_by_year[year]) < year_quotas[
+                    year
+                ]:
                     warnings.warn(
                         (
-                            f"Word count for {year}-{month} is {wc}, which is "
-                            f"less than {corpus_size_per_month}"
+                            f"Word count for {year} is {word_count}, which is "
+                            f"less than {year_quotas[year]}"
                         ),
                         category=UserWarning,
                     )

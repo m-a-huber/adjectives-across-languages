@@ -6,6 +6,7 @@ from collections.abc import Generator, Iterable
 from pathlib import Path
 from string import Template
 
+import abclf
 import hanzidentifier
 import numpy as np
 import stanza
@@ -281,6 +282,11 @@ def make_corpus(
                         # decode the text
                         doc_text = _get_doc_text(line=line, lang=lang)
                         if doc_text is None:
+                            continue
+                        # skip non-British and non-American English documents
+                        if lang == "en" and abclf.get_variant(
+                            doc_text
+                        ) not in {"A", "B"}:
                             continue
                         # skip non-simplified Chinese documents
                         if lang == "zh" and not hanzidentifier.is_simplified(

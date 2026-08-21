@@ -12,7 +12,7 @@ import numpy as np
 import stanza
 from tqdm import tqdm
 
-from config import ADMISSIBLE_YEARS, DATA_DIR
+from config import ADMISSIBLE_YEARS, DATA_DIR, OUT_DIR
 from utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
@@ -216,7 +216,7 @@ def make_corpus(
     verbose: bool,
 ) -> None:
     outfile_corpus = Path(
-        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
     )
     if outfile_corpus.exists() and not overwrite:
         if verbose:
@@ -388,7 +388,7 @@ def make_stats_file(
     verbose: bool,
 ) -> None:
     outfile_stats = Path(
-        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
+        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
     )
     if outfile_stats.exists() and not overwrite:
         if verbose:
@@ -398,7 +398,7 @@ def make_stats_file(
         return
     try:
         corpus_path = Path(
-            f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+            f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
         )
         if not corpus_path.exists():
             raise FileNotFoundError(

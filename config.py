@@ -1,4 +1,5 @@
 DATA_DIR: str = "data"
+OUT_DIR: str = "outfiles"
 
 CORPUS_SIZE: int = 50_000_000
 

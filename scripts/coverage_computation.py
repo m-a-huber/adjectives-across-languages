@@ -34,8 +34,12 @@ class CoverageMetrics:
     split: str
     ud_token_count: int
     ud_type_count: int
+    ud_sentence_count: int
     covered_ud_token_count: int
     covered_ud_type_count: int
+    fully_covered_ud_sentence_count: int
+    fully_covered_ud_sentence_fraction: float
+    fully_covered_ud_sentence_token_count: int
     token_coverage: float
     type_coverage: float
     oov_type_count: int
@@ -72,11 +76,13 @@ def _load_training_counts(
 
 def _load_ud_counts(
     conllu_path: Path,
-) -> tuple[Counter[str], dict[str, Counter[str]]]:
+) -> tuple[Counter[str], dict[str, Counter[str]], list[list[str]]]:
     token_counts: Counter[str] = Counter()
     token_counts_by_upos = {upos: Counter[str]() for upos in TRACKED_UPOS}
+    tokens_by_sentence: list[list[str]] = []
     with open(conllu_path, encoding="utf-8") as f_in:
         for sentence in conllu.parse_incr(f_in):
+            sentence_tokens = []
             for token in sentence:
                 token_id = token.get("id")
                 form = token.get("form")
@@ -87,10 +93,12 @@ def _load_ud_counts(
                         f"Non-string FORM encountered in {conllu_path}"
                     )
                 token_counts[form] += 1
+                sentence_tokens.append(form)
                 upos = token.get("upos")
                 if upos in TRACKED_UPOS:
                     token_counts_by_upos[upos][form] += 1
-    return token_counts, token_counts_by_upos
+            tokens_by_sentence.append(sentence_tokens)
+    return token_counts, token_counts_by_upos, tokens_by_sentence
 
 
 def _ensure_ud_treebank(
@@ -121,6 +129,7 @@ def _compute_metrics(
     split: str,
     ud_counts: Counter[str],
     ud_counts_by_upos: dict[str, Counter[str]],
+    tokens_by_sentence: list[list[str]],
     train_vocab: set[str],
     top_k_oov: int,
 ) -> CoverageMetrics:
@@ -131,7 +140,22 @@ def _compute_metrics(
     )
     ud_token_count = sum(ud_counts.values())
     ud_type_count = len(ud_types)
+    ud_sentence_count = len(tokens_by_sentence)
     covered_ud_type_count = len(covered_types)
+    fully_covered_sentences = [
+        tokens
+        for tokens in tokens_by_sentence
+        if all(token in train_vocab for token in tokens)
+    ]
+    fully_covered_ud_sentence_count = len(fully_covered_sentences)
+    fully_covered_ud_sentence_fraction = (
+        fully_covered_ud_sentence_count / ud_sentence_count
+        if ud_sentence_count
+        else 0.0
+    )
+    fully_covered_ud_sentence_token_count = sum(
+        len(tokens) for tokens in fully_covered_sentences
+    )
     token_coverage = (
         covered_token_count / ud_token_count if ud_token_count else 0.0
     )
@@ -166,8 +190,16 @@ def _compute_metrics(
         split=split,
         ud_token_count=ud_token_count,
         ud_type_count=ud_type_count,
+        ud_sentence_count=ud_sentence_count,
         covered_ud_token_count=covered_token_count,
         covered_ud_type_count=covered_ud_type_count,
+        fully_covered_ud_sentence_count=fully_covered_ud_sentence_count,
+        fully_covered_ud_sentence_fraction=(
+            fully_covered_ud_sentence_fraction
+        ),
+        fully_covered_ud_sentence_token_count=(
+            fully_covered_ud_sentence_token_count
+        ),
         token_coverage=token_coverage,
         type_coverage=type_coverage,
         oov_type_count=len(oov_counts),
@@ -211,6 +243,21 @@ def _print_results_table(
         )
 
 
+def _print_sentence_coverage(
+    metrics_by_split: list[CoverageMetrics],
+) -> None:
+    for metric in metrics_by_split:
+        tqdm.write(
+            f"{metric.split}: "
+            f"UD sentences={metric.ud_sentence_count:_}, "
+            "fully covered sentences="
+            f"{metric.fully_covered_ud_sentence_count:_} "
+            f"({metric.fully_covered_ud_sentence_fraction:.2%}), "
+            "tokens in fully covered sentences="
+            f"{metric.fully_covered_ud_sentence_token_count:_}"
+        )
+
+
 def compute_coverage(
     lang: str,
     corpus_size: int,
@@ -234,13 +281,24 @@ def compute_coverage(
     )
     existing_report = outfile_coverage.exists()
     if existing_report and not overwrite:
+        if verbose:
+            tqdm.write(
+                f"Found coverage report at {outfile_coverage}; not overwriting"
+            )
         with open(outfile_coverage, encoding="utf-8") as f_in:
             report = json.load(f_in)
         report_metrics = [
             *report["results"]["splits"].values(),
             report["results"]["combined"],
         ]
-        if all("upos_token_coverage" in metrics for metrics in report_metrics):
+        if all(
+            "upos_token_coverage" in metrics
+            and "ud_sentence_count" in metrics
+            and "fully_covered_ud_sentence_count" in metrics
+            and "fully_covered_ud_sentence_fraction" in metrics
+            and "fully_covered_ud_sentence_token_count" in metrics
+            for metrics in report_metrics
+        ):
             metrics_by_split = [
                 CoverageMetrics(**metrics)
                 for metrics in report["results"]["splits"].values()
@@ -258,16 +316,8 @@ def compute_coverage(
                 metrics_by_split=metrics_by_split,
             )
             if verbose:
-                tqdm.write(
-                    f"Loaded coverage stats from {outfile_coverage}; "
-                    "not overwriting"
-                )
+                _print_sentence_coverage(metrics_by_split)
             return
-        if verbose:
-            tqdm.write(
-                f"Found legacy coverage stats at {outfile_coverage}; "
-                "recomputing"
-            )
     try:
         if verbose:
             tqdm.write("Loading training and probing corpora...")
@@ -292,12 +342,18 @@ def compute_coverage(
         combined_ud_counts_by_upos = {
             upos: Counter[str]() for upos in TRACKED_UPOS
         }
+        combined_tokens_by_sentence: list[list[str]] = []
         for split in splits:
             ud_path = ud_paths[split]
             if verbose:
                 tqdm.write(f"Loading UD split '{split}' from {ud_path}")
-            ud_counts, ud_counts_by_upos = _load_ud_counts(ud_path)
+            (
+                ud_counts,
+                ud_counts_by_upos,
+                tokens_by_sentence,
+            ) = _load_ud_counts(ud_path)
             combined_ud_counts.update(ud_counts)
+            combined_tokens_by_sentence.extend(tokens_by_sentence)
             for upos in TRACKED_UPOS:
                 combined_ud_counts_by_upos[upos].update(
                     ud_counts_by_upos[upos]
@@ -307,6 +363,7 @@ def compute_coverage(
                     split=split,
                     ud_counts=ud_counts,
                     ud_counts_by_upos=ud_counts_by_upos,
+                    tokens_by_sentence=tokens_by_sentence,
                     train_vocab=training_vocab_thresholded,
                     top_k_oov=top_k_oov,
                 )
@@ -315,6 +372,7 @@ def compute_coverage(
             split="combined",
             ud_counts=combined_ud_counts,
             ud_counts_by_upos=combined_ud_counts_by_upos,
+            tokens_by_sentence=combined_tokens_by_sentence,
             train_vocab=training_vocab_thresholded,
             top_k_oov=top_k_oov,
         )
@@ -326,6 +384,8 @@ def compute_coverage(
             freq_thresh=freq_thresh,
             metrics_by_split=metrics_for_display,
         )
+        if verbose:
+            _print_sentence_coverage(metrics_for_display)
         report = {
             "metadata": {
                 "language": lang,
@@ -356,10 +416,10 @@ def compute_coverage(
         outfile_coverage.parent.mkdir(parents=True, exist_ok=True)
         with open(outfile_coverage, "w", encoding="utf-8") as f_out:
             json.dump(report, f_out, ensure_ascii=False, indent=2)
+        if verbose:
+            tqdm.write(f"Saved coverage report to {outfile_coverage}")
     except BaseException:
         if not existing_report:
             outfile_coverage.unlink(missing_ok=True)
         raise
-    if verbose:
-        tqdm.write(f"Saved coverage report to {outfile_coverage}")
     return

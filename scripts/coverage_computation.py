@@ -40,6 +40,7 @@ class CoverageMetrics:
     fully_covered_ud_sentence_count: int
     fully_covered_ud_sentence_fraction: float
     fully_covered_ud_sentence_token_count: int
+    fully_covered_ud_sentence_upos_token_counts: dict[str, int]
     token_coverage: float
     type_coverage: float
     oov_type_count: int
@@ -76,10 +77,14 @@ def _load_training_counts(
 
 def _load_ud_counts(
     conllu_path: Path,
-) -> tuple[Counter[str], dict[str, Counter[str]], list[list[str]]]:
+) -> tuple[
+    Counter[str],
+    dict[str, Counter[str]],
+    list[list[tuple[str, str | None]]],
+]:
     token_counts: Counter[str] = Counter()
     token_counts_by_upos = {upos: Counter[str]() for upos in TRACKED_UPOS}
-    tokens_by_sentence: list[list[str]] = []
+    tokens_by_sentence: list[list[tuple[str, str | None]]] = []
     with open(conllu_path, encoding="utf-8") as f_in:
         for sentence in conllu.parse_incr(f_in):
             sentence_tokens = []
@@ -93,8 +98,8 @@ def _load_ud_counts(
                         f"Non-string FORM encountered in {conllu_path}"
                     )
                 token_counts[form] += 1
-                sentence_tokens.append(form)
                 upos = token.get("upos")
+                sentence_tokens.append((form, upos))
                 if upos in TRACKED_UPOS:
                     token_counts_by_upos[upos][form] += 1
             tokens_by_sentence.append(sentence_tokens)
@@ -129,7 +134,7 @@ def _compute_metrics(
     split: str,
     ud_counts: Counter[str],
     ud_counts_by_upos: dict[str, Counter[str]],
-    tokens_by_sentence: list[list[str]],
+    tokens_by_sentence: list[list[tuple[str, str | None]]],
     train_vocab: set[str],
     top_k_oov: int,
 ) -> CoverageMetrics:
@@ -145,7 +150,7 @@ def _compute_metrics(
     fully_covered_sentences = [
         tokens
         for tokens in tokens_by_sentence
-        if all(token in train_vocab for token in tokens)
+        if all(form in train_vocab for form, _ in tokens)
     ]
     fully_covered_ud_sentence_count = len(fully_covered_sentences)
     fully_covered_ud_sentence_fraction = (
@@ -156,6 +161,14 @@ def _compute_metrics(
     fully_covered_ud_sentence_token_count = sum(
         len(tokens) for tokens in fully_covered_sentences
     )
+    fully_covered_ud_sentence_upos_token_counts = {
+        upos: sum(
+            token_upos == upos
+            for sentence in fully_covered_sentences
+            for _, token_upos in sentence
+        )
+        for upos in TRACKED_UPOS
+    }
     token_coverage = (
         covered_token_count / ud_token_count if ud_token_count else 0.0
     )
@@ -199,6 +212,9 @@ def _compute_metrics(
         ),
         fully_covered_ud_sentence_token_count=(
             fully_covered_ud_sentence_token_count
+        ),
+        fully_covered_ud_sentence_upos_token_counts=(
+            fully_covered_ud_sentence_upos_token_counts
         ),
         token_coverage=token_coverage,
         type_coverage=type_coverage,
@@ -254,7 +270,13 @@ def _print_sentence_coverage(
             f"{metric.fully_covered_ud_sentence_count:_} "
             f"({metric.fully_covered_ud_sentence_fraction:.2%}), "
             "tokens in fully covered sentences="
-            f"{metric.fully_covered_ud_sentence_token_count:_}"
+            f"{metric.fully_covered_ud_sentence_token_count:_}, "
+            "ADJ="
+            f"{metric.fully_covered_ud_sentence_upos_token_counts['ADJ']:_}, "
+            "VERB="
+            f"{metric.fully_covered_ud_sentence_upos_token_counts['VERB']:_}, "
+            "NOUN="
+            f"{metric.fully_covered_ud_sentence_upos_token_counts['NOUN']:_}"
         )
 
 
@@ -297,6 +319,7 @@ def compute_coverage(
             and "fully_covered_ud_sentence_count" in metrics
             and "fully_covered_ud_sentence_fraction" in metrics
             and "fully_covered_ud_sentence_token_count" in metrics
+            and "fully_covered_ud_sentence_upos_token_counts" in metrics
             for metrics in report_metrics
         ):
             metrics_by_split = [
@@ -342,7 +365,7 @@ def compute_coverage(
         combined_ud_counts_by_upos = {
             upos: Counter[str]() for upos in TRACKED_UPOS
         }
-        combined_tokens_by_sentence: list[list[str]] = []
+        combined_tokens_by_sentence: list[list[tuple[str, str | None]]] = []
         for split in splits:
             ud_path = ud_paths[split]
             if verbose:

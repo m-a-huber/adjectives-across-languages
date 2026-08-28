@@ -6,7 +6,7 @@ from pathlib import Path
 import conllu
 from tqdm import tqdm
 
-from config import DATA_DIR
+from config import DATA_DIR, OUT_DIR
 from utils.ud_downloader import TREEBANKS, UD_RELEASE, download_ud_treebank
 
 UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
@@ -45,7 +45,7 @@ def _load_training_counts(
 ) -> tuple[Counter[str], int]:
     token_counts: Counter[str] = Counter()
     total_tokens = 0
-    with open(corpus_path, "r", encoding="utf-8") as f_in:
+    with open(corpus_path, encoding="utf-8") as f_in:
         for line_no, line in enumerate(f_in, start=1):
             row = line.strip()
             if not row:
@@ -72,7 +72,7 @@ def _load_ud_counts(
 ) -> tuple[Counter[str], int]:
     token_counts: Counter[str] = Counter()
     total_tokens = 0
-    with open(conllu_path, "r", encoding="utf-8") as f_in:
+    with open(conllu_path, encoding="utf-8") as f_in:
         for sentence in conllu.parse_incr(f_in):
             for token in sentence:
                 token_id = token.get("id")
@@ -202,17 +202,35 @@ def compute_coverage(
         raise ValueError("top_k_oov must be >= 1")
     splits = ["train", "dev", "test"] if ud_split == "all" else [ud_split]
     training_path = Path(
-        f"{DATA_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
     )
     ud_paths = {split: UD_PATHS_BY_LANG[lang][split] for split in splits}
     outfile_coverage = Path(
-        f"{DATA_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_freq_thresh_{freq_thresh}.json"
+        f"{OUT_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_freq_thresh_{freq_thresh}.json"
     )
     if outfile_coverage.exists() and not overwrite:
         if verbose:
             tqdm.write(
-                f"Found coverage stats at {outfile_coverage}; not overwriting"
+                f"Found coverage report at {outfile_coverage}; not overwriting"
             )
+        with open(outfile_coverage, encoding="utf-8") as f_in:
+            report = json.load(f_in)
+        metrics_by_split = [
+            CoverageMetrics(**metrics)
+            for metrics in report["results"]["splits"].values()
+        ]
+        metrics_by_split.append(
+            CoverageMetrics(**report["results"]["combined"])
+        )
+        _print_results_table(
+            training_token_count=report["training"]["token_count"],
+            training_type_count_raw=report["training"]["type_count_raw"],
+            training_type_count_thresholded=report["training"][
+                "type_count_thresholded"
+            ],
+            freq_thresh=report["metadata"]["freq_thresh"],
+            metrics_by_split=metrics_by_split,
+        )
         return
     try:
         if verbose:

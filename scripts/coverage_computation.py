@@ -26,6 +26,8 @@ UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
     },
 }
 
+TRACKED_UPOS = ("ADJ", "VERB", "NOUN")
+
 
 @dataclass
 class CoverageMetrics:
@@ -38,6 +40,7 @@ class CoverageMetrics:
     type_coverage: float
     oov_type_count: int
     top_oov_types: list[tuple[str, int]]
+    upos_token_coverage: dict[str, float]
 
 
 def _load_training_counts(
@@ -69,9 +72,9 @@ def _load_training_counts(
 
 def _load_ud_counts(
     conllu_path: Path,
-) -> tuple[Counter[str], int]:
+) -> tuple[Counter[str], dict[str, Counter[str]]]:
     token_counts: Counter[str] = Counter()
-    total_tokens = 0
+    token_counts_by_upos = {upos: Counter[str]() for upos in TRACKED_UPOS}
     with open(conllu_path, encoding="utf-8") as f_in:
         for sentence in conllu.parse_incr(f_in):
             for token in sentence:
@@ -84,8 +87,10 @@ def _load_ud_counts(
                         f"Non-string FORM encountered in {conllu_path}"
                     )
                 token_counts[form] += 1
-                total_tokens += 1
-    return token_counts, total_tokens
+                upos = token.get("upos")
+                if upos in TRACKED_UPOS:
+                    token_counts_by_upos[upos][form] += 1
+    return token_counts, token_counts_by_upos
 
 
 def _ensure_ud_treebank(
@@ -115,6 +120,7 @@ def _ensure_ud_treebank(
 def _compute_metrics(
     split: str,
     ud_counts: Counter[str],
+    ud_counts_by_upos: dict[str, Counter[str]],
     train_vocab: set[str],
     top_k_oov: int,
 ) -> CoverageMetrics:
@@ -143,6 +149,19 @@ def _compute_metrics(
         oov_counts.items(),
         key=lambda x: (-x[1], x[0]),
     )[:top_k_oov]
+    upos_token_coverage = {}
+    for upos, upos_counts in ud_counts_by_upos.items():
+        upos_token_count = sum(upos_counts.values())
+        covered_upos_token_count = sum(
+            count
+            for token, count in upos_counts.items()
+            if token in train_vocab
+        )
+        upos_token_coverage[upos] = (
+            covered_upos_token_count / upos_token_count
+            if upos_token_count
+            else 0.0
+        )
     return CoverageMetrics(
         split=split,
         ud_token_count=ud_token_count,
@@ -153,6 +172,7 @@ def _compute_metrics(
         type_coverage=type_coverage,
         oov_type_count=len(oov_counts),
         top_oov_types=top_oov,
+        upos_token_coverage=upos_token_coverage,
     )
 
 
@@ -172,7 +192,8 @@ def _print_results_table(
 
     header = (
         f"{'split':<8} {'ud_tokens':>12} {'ud_types':>10} "
-        f"{'tok_cov':>9} {'type_cov':>9} {'oov_types':>10}"
+        f"{'tok_cov':>9} {'type_cov':>9} {'oov_types':>10} "
+        f"{'adj_cov':>9} {'verb_cov':>9} {'noun_cov':>9}"
     )
     tqdm.write(header)
     tqdm.write("-" * len(header))
@@ -183,7 +204,10 @@ def _print_results_table(
             f"{metric.ud_type_count:>10_} "
             f"{metric.token_coverage:>9.2%} "
             f"{metric.type_coverage:>9.2%} "
-            f"{metric.oov_type_count:>10_}"
+            f"{metric.oov_type_count:>10_} "
+            f"{metric.upos_token_coverage['ADJ']:>9.2%} "
+            f"{metric.upos_token_coverage['VERB']:>9.2%} "
+            f"{metric.upos_token_coverage['NOUN']:>9.2%}"
         )
 
 
@@ -208,30 +232,42 @@ def compute_coverage(
     outfile_coverage = Path(
         f"{OUT_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_freq_thresh_{freq_thresh}.json"
     )
-    if outfile_coverage.exists() and not overwrite:
-        if verbose:
-            tqdm.write(
-                f"Found coverage report at {outfile_coverage}; not overwriting"
-            )
+    existing_report = outfile_coverage.exists()
+    if existing_report and not overwrite:
         with open(outfile_coverage, encoding="utf-8") as f_in:
             report = json.load(f_in)
-        metrics_by_split = [
-            CoverageMetrics(**metrics)
-            for metrics in report["results"]["splits"].values()
+        report_metrics = [
+            *report["results"]["splits"].values(),
+            report["results"]["combined"],
         ]
-        metrics_by_split.append(
-            CoverageMetrics(**report["results"]["combined"])
-        )
-        _print_results_table(
-            training_token_count=report["training"]["token_count"],
-            training_type_count_raw=report["training"]["type_count_raw"],
-            training_type_count_thresholded=report["training"][
-                "type_count_thresholded"
-            ],
-            freq_thresh=report["metadata"]["freq_thresh"],
-            metrics_by_split=metrics_by_split,
-        )
-        return
+        if all("upos_token_coverage" in metrics for metrics in report_metrics):
+            metrics_by_split = [
+                CoverageMetrics(**metrics)
+                for metrics in report["results"]["splits"].values()
+            ]
+            metrics_by_split.append(
+                CoverageMetrics(**report["results"]["combined"])
+            )
+            _print_results_table(
+                training_token_count=report["training"]["token_count"],
+                training_type_count_raw=report["training"]["type_count_raw"],
+                training_type_count_thresholded=report["training"][
+                    "type_count_thresholded"
+                ],
+                freq_thresh=report["metadata"]["freq_thresh"],
+                metrics_by_split=metrics_by_split,
+            )
+            if verbose:
+                tqdm.write(
+                    f"Loaded coverage stats from {outfile_coverage}; "
+                    "not overwriting"
+                )
+            return
+        if verbose:
+            tqdm.write(
+                f"Found legacy coverage stats at {outfile_coverage}; "
+                "recomputing"
+            )
     try:
         if verbose:
             tqdm.write("Loading training and probing corpora...")
@@ -253,16 +289,24 @@ def compute_coverage(
         }
         metrics_by_split: list[CoverageMetrics] = []
         combined_ud_counts: Counter[str] = Counter()
+        combined_ud_counts_by_upos = {
+            upos: Counter[str]() for upos in TRACKED_UPOS
+        }
         for split in splits:
             ud_path = ud_paths[split]
             if verbose:
                 tqdm.write(f"Loading UD split '{split}' from {ud_path}")
-            ud_counts, _ = _load_ud_counts(ud_path)
+            ud_counts, ud_counts_by_upos = _load_ud_counts(ud_path)
             combined_ud_counts.update(ud_counts)
+            for upos in TRACKED_UPOS:
+                combined_ud_counts_by_upos[upos].update(
+                    ud_counts_by_upos[upos]
+                )
             metrics_by_split.append(
                 _compute_metrics(
                     split=split,
                     ud_counts=ud_counts,
+                    ud_counts_by_upos=ud_counts_by_upos,
                     train_vocab=training_vocab_thresholded,
                     top_k_oov=top_k_oov,
                 )
@@ -270,6 +314,7 @@ def compute_coverage(
         combined_metrics = _compute_metrics(
             split="combined",
             ud_counts=combined_ud_counts,
+            ud_counts_by_upos=combined_ud_counts_by_upos,
             train_vocab=training_vocab_thresholded,
             top_k_oov=top_k_oov,
         )
@@ -312,7 +357,8 @@ def compute_coverage(
         with open(outfile_coverage, "w", encoding="utf-8") as f_out:
             json.dump(report, f_out, ensure_ascii=False, indent=2)
     except BaseException:
-        outfile_coverage.unlink(missing_ok=True)
+        if not existing_report:
+            outfile_coverage.unlink(missing_ok=True)
         raise
     if verbose:
         tqdm.write(f"Saved coverage report to {outfile_coverage}")

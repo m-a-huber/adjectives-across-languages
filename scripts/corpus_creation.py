@@ -37,7 +37,7 @@ NON_NEWS_SOURCES_EU = {
 }
 
 
-def _make_pipeline(
+def make_pipeline(
     lang: str,
 ) -> stanza.Pipeline:
     if lang == "en":
@@ -190,7 +190,7 @@ def _process_doc_text(
     pipeline: stanza.Pipeline | None,
 ) -> str:
     if pipeline is None:
-        pipeline = _make_pipeline(lang)
+        pipeline = make_pipeline(lang)
     tokenized_lines = []
     for line in text.splitlines():
         if not line.strip():
@@ -220,7 +220,7 @@ def _make_corpus_eu(
 ) -> None:
     # euscrawl is a single file with docs roughly uniform over years, so no
     # per-year quota needed
-    pipeline = _make_pipeline("eu")
+    pipeline = make_pipeline("eu")
     doc_source_out = _get_doc_source_out("eu")
     try:
         outfile_corpus.parent.mkdir(parents=True, exist_ok=True)
@@ -314,7 +314,7 @@ def make_corpus(
     if lang in {"en", "zh"}:
         years = ADMISSIBLE_YEARS[lang]
         corpus_size_per_year = corpus_size // len(years)
-        pipeline = _make_pipeline(lang)
+        pipeline = make_pipeline(lang)
         doc_source_out = _get_doc_source_out(lang)
         try:
             outfile_corpus.parent.mkdir(parents=True, exist_ok=True)

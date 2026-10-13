@@ -7,8 +7,9 @@ from scripts.coverage_computation import compute_coverage
 def parse_args():
     parser = argparse.ArgumentParser(
         description=(
-            "Compute type/token coverage of UD probing corpora against "
-            "training-corpus vocabulary"
+            "Compute coverage of the probing data (UD for en/eu, CTB 9.0 news "
+            "for zh) by the training-corpus vocabulary, and the eligible "
+            "target tokens per class"
         )
     )
     parser.add_argument(
@@ -16,7 +17,7 @@ def parse_args():
         type=str,
         choices=ADMISSIBLE_LANGS,
         required=True,
-        help="Language of corpus/UD pair",
+        help="Language of training corpus and probing data",
     )
     parser.add_argument(
         "--corpus-size",
@@ -34,10 +35,16 @@ def parse_args():
         ),
     )
     parser.add_argument(
+        "--type-cap",
+        type=int,
+        default=3,
+        help="Maximum number of sampled occurrences per word type",
+    )
+    parser.add_argument(
         "--top-k-oov",
         type=int,
         default=25,
-        help="Number of top OOV types to store per split",
+        help="Number of top OOV types to store per section",
     )
     parser.add_argument(
         "-v",
@@ -58,6 +65,7 @@ def run(
     lang: str,
     corpus_size: int,
     min_freq: int,
+    type_cap: int,
     top_k_oov: int,
     overwrite: bool,
     verbose: bool,
@@ -66,6 +74,7 @@ def run(
         lang=lang,
         corpus_size=corpus_size,
         min_freq=min_freq,
+        type_cap=type_cap,
         top_k_oov=top_k_oov,
         overwrite=overwrite,
         verbose=verbose,
@@ -77,6 +86,7 @@ def main(args):
         lang=args.lang,
         corpus_size=args.corpus_size,
         min_freq=args.min_freq,
+        type_cap=args.type_cap,
         top_k_oov=args.top_k_oov,
         overwrite=args.overwrite,
         verbose=args.verbose,

@@ -22,20 +22,31 @@ PAD_TOKEN = "[PAD]"
 MASK_TOKEN = "[MASK]"
 SPECIAL_TOKENS = (UNK_TOKEN, SEP_TOKEN, CLS_TOKEN, PAD_TOKEN, MASK_TOKEN)
 
-# upper bound only; vocab size is effectively determined by min_frequency
+# Upper bound only; vocab size is effectively determined by min_frequency
 MAX_VOCAB_SIZE = 10_000_000
+
+# Quote and apostrophe variants, normalized to their ASCII counterparts
+QUOTE_VARIANTS = {
+    '"': "“”「」",
+    "'": "‘’『』´",  # ruff: ignore[ambiguous-unicode-character-string]
+}
 
 
 def make_normalizer() -> normalizers.Normalizer:
     return normalizers.Sequence(
         [
+            *(
+                normalizers.Replace(variant, ascii_quote)
+                for ascii_quote, variants in QUOTE_VARIANTS.items()
+                for variant in variants
+            ),
+            normalizers.NFKC(),
             normalizers.BertNormalizer(
                 clean_text=True,
                 handle_chinese_chars=False,
                 strip_accents=False,
                 lowercase=True,
             ),
-            normalizers.NFC(),
         ]  # ty: ignore[too-many-positional-arguments]
     )
 

@@ -1,6 +1,7 @@
 import base64
 import gzip
 import json
+import re
 import unicodedata
 import warnings
 from collections.abc import Generator, Iterable
@@ -8,9 +9,12 @@ from pathlib import Path
 from string import Template
 
 import abclf
+import hanlp
 import hanzidentifier
 import numpy as np
 import stanza
+from hanlp.components.tokenizers.transformer import TransformerTaggingTokenizer
+from hanlp.pretrained.tok import CTB9_TOK_ELECTRA_SMALL
 from tqdm import tqdm
 
 from config import ADMISSIBLE_YEARS, DATA_DIR, OUT_DIR
@@ -36,10 +40,16 @@ NON_NEWS_SOURCES_EU = {
     "wikipedia",
 }
 
+# Chinese word segmenter trained on CTB 9.0, so that the training text follows
+# the word standard of the CTB probing data
+ZH_SEGMENTER = CTB9_TOK_ELECTRA_SMALL
+
+Pipeline = stanza.Pipeline | TransformerTaggingTokenizer
+
 
 def make_pipeline(
     lang: str,
-) -> stanza.Pipeline:
+) -> Pipeline:
     if lang == "en":
         return stanza.Pipeline(
             "en",
@@ -50,14 +60,10 @@ def make_pipeline(
             verbose=False,
         )
     elif lang == "zh":
-        return stanza.Pipeline(
-            "zh-hans",
-            package="gsdsimp",
-            processors="tokenize",
-            tokenize_no_ssplit=True,
-            use_gpu=False,
-            verbose=False,
-        )
+        # Runs on GPU if available
+        segmenter = hanlp.load(ZH_SEGMENTER, verbose=False)
+        segmenter.config.output_spans = True
+        return segmenter
     elif lang == "eu":
         return stanza.Pipeline(
             "eu",
@@ -69,6 +75,34 @@ def make_pipeline(
         )
     else:
         raise UnsupportedLanguage(lang)
+
+
+def segment_zh(
+    segmenter: TransformerTaggingTokenizer,
+    texts: list[str],
+) -> list[list[tuple[int, int]]]:
+    """Character spans (start, end) of the words of each text. A word
+    containing whitespace is split at it, as the whitespace pre-tokenizer of
+    the word-level tokenizer would split it after the words are joined with
+    spaces.
+    """
+    if not texts:
+        return []
+    spans_by_text: list[list[tuple[int, int]]] = []
+    for text, words in zip(texts, segmenter(texts)):
+        spans: list[tuple[int, int]] = []
+        for word, start, end in words:
+            if text[start:end] != word:
+                raise ValueError(
+                    f"Segmenter offsets ({start}, {end}) do not match word "
+                    f"{word!r} in {text!r}"
+                )
+            spans.extend(
+                (start + match.start(), start + match.end())
+                for match in re.finditer(r"\S+", word)
+            )
+        spans_by_text.append(spans)
+    return spans_by_text
 
 
 def _get_line_iter_for_year(
@@ -187,12 +221,23 @@ def _get_doc_text(
 def _process_doc_text(
     lang: str,
     text: str,
-    pipeline: stanza.Pipeline | None,
+    pipeline: Pipeline | None,
 ) -> str:
     if pipeline is None:
         pipeline = make_pipeline(lang)
+    lines = text.splitlines()
+    if isinstance(pipeline, TransformerTaggingTokenizer):
+        # segment all non-empty lines of the document in one batch
+        non_empty_lines = [line for line in lines if line.strip()]
+        spans_by_line = iter(segment_zh(pipeline, non_empty_lines))
+        return "\n".join(
+            " ".join(line[start:end] for start, end in next(spans_by_line))
+            if line.strip()
+            else ""
+            for line in lines
+        )
     tokenized_lines = []
-    for line in text.splitlines():
+    for line in lines:
         if not line.strip():
             tokenized_lines.append("")
             continue
@@ -250,7 +295,7 @@ def _make_corpus_eu(
                     doc_text = _get_doc_text(line=line, lang="eu")
                     if doc_text is None:
                         continue
-                    # segment into words to match UD segmentation
+                    # segment into words to match the probe data
                     doc_text = _process_doc_text(
                         lang="eu",
                         text=doc_text,
@@ -383,7 +428,7 @@ def make_corpus(
                                 and not hanzidentifier.is_simplified(doc_text)
                             ):
                                 continue
-                            # segment into words to match UD segmentation
+                            # segment into words to match the probe data
                             doc_text = _process_doc_text(
                                 lang=lang,
                                 text=doc_text,

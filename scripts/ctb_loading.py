@@ -1,13 +1,12 @@
-import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-import stanza
+from hanlp.components.tokenizers.transformer import TransformerTaggingTokenizer
 from tqdm import tqdm
 
 from config import DATA_DIR
-from scripts.corpus_creation import make_pipeline
+from scripts.corpus_creation import make_pipeline, segment_zh
 
 CTB_DIR = Path(f"{DATA_DIR}/zh/ctb_9.0")
 CTB_POSTAGGED_DIR = CTB_DIR / "data" / "postagged"
@@ -93,9 +92,7 @@ def _parse_tagged_line(
 def _read_pos_file(
     pos_path: Path,
 ) -> list[list[tuple[str, str]]]:
-    # One sentence per non-markup line; this also holds for the few <S>
-    # blocks spanning two lines (two-part headlines), which are bracketed as
-    # two separate trees
+    # One sentence per non-markup line
     sentences: list[list[tuple[str, str]]] = []
     with open(pos_path, encoding="utf-8") as f_in:
         for line in f_in:
@@ -109,7 +106,7 @@ def _read_pos_file(
 def _get_genre(
     pos_path: Path,
 ) -> str:
-    # file names are of the form chtb_<number>.<genre>.pos
+    # File names are of the form chtb_<number>.<genre>.pos
     return pos_path.name.split(".")[1]
 
 
@@ -156,46 +153,22 @@ def load_ctb_news_sentences(
                 )
             )
     pipeline = make_pipeline("zh")
+    assert isinstance(pipeline, TransformerTaggingTokenizer)
     with tqdm(
         total=len(sentences),
         desc="Re-segmenting CTB sentences",
         unit=" sentences",
         disable=not verbose,
     ) as pbar:
-        for batch_start in range(
-            0, len(sentences), RESEGMENTATION_BATCH_SIZE
-        ):
+        for batch_start in range(0, len(sentences), RESEGMENTATION_BATCH_SIZE):
             batch = sentences[
                 batch_start : batch_start + RESEGMENTATION_BATCH_SIZE
             ]
-            docs = pipeline(
-                [stanza.Document([], text=sentence.text) for sentence in batch]
+            # Same segmentation function as in corpus creation
+            spans_by_sentence = segment_zh(
+                pipeline, [sentence.text for sentence in batch]
             )
-            for sentence, doc in zip(batch, docs):
-                sentence.segmented_spans = []
-                # the Chinese pipeline has no MWT expansion, so tokens and
-                # words (used in corpus creation) coincide
-                for stanza_sentence in doc.sentences:
-                    for token in stanza_sentence.tokens:
-                        if (
-                            sentence.text[token.start_char : token.end_char]
-                            != token.text
-                        ):
-                            raise ValueError(
-                                f"Segmenter offsets do not match token "
-                                f"{token.text!r} in sentence "
-                                f"{sentence.sentence_id}"
-                            )
-                        # Training text joins tokens with spaces and the
-                        # tokenizer splits on whitespace, so a token
-                        # containing whitespace (e.g. "D RAM") becomes
-                        # several model tokens
-                        sentence.segmented_spans.extend(
-                            (
-                                token.start_char + match.start(),
-                                token.start_char + match.end(),
-                            )
-                            for match in re.finditer(r"\S+", token.text)
-                        )
+            for sentence, spans in zip(batch, spans_by_sentence):
+                sentence.segmented_spans = spans
             pbar.update(len(batch))
     return sentences

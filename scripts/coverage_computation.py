@@ -8,7 +8,13 @@ import conllu
 from tokenizers import Tokenizer
 from tqdm import tqdm
 
-from config import DATA_DIR, OUT_DIR
+from config import (
+    BALANCED_BINS,
+    DATA_DIR,
+    EXCLUDED_FORMS,
+    OUT_DIR,
+    TRACKED_CLASSES,
+)
 from scripts.ctb_loading import (
     CTB_DIR,
     CTB_NEWS_GENRES,
@@ -38,26 +44,6 @@ PROBE_SETS = {
     "en": "UD_English-EWT (all splits)",
     "eu": "UD_Basque-BDT (all splits)",
     "zh": "CTB 9.0 news (nw, mz, bn), gold segmentation",
-}
-
-# tracked classes as sets of gold tags: UPOS for English and Basque, CTB tags
-# for Chinese (see plan.md, section 2)
-TRACKED_CLASSES_BY_LANG: dict[str, dict[str, tuple[str, ...]]] = {
-    "en": {"NOUN": ("NOUN",), "ADJ": ("ADJ",), "VERB": ("VERB",)},
-    "eu": {"NOUN": ("NOUN",), "ADJ": ("ADJ",), "VERB": ("VERB",)},
-    "zh": {
-        "NOUN": ("NN", "NT"),
-        "ADJ_JJ": ("JJ",),
-        "ADJ_VA": ("VA",),
-        "VERB": ("VV", "VE"),
-    },
-}
-
-# bins sampled as a fixed equal mix of their component classes
-BALANCED_BINS_BY_LANG: dict[str, dict[str, tuple[str, ...]]] = {
-    "en": {},
-    "eu": {},
-    "zh": {"ADJ_JJ+VA": ("ADJ_JJ", "ADJ_VA")},
 }
 
 # admissible sentences have at least this many tokens...
@@ -301,6 +287,7 @@ def _compute_class_metrics(
     sentences: list[ProbeSentence],
     admissible: list[bool],
     class_tags: tuple[str, ...],
+    excluded_forms: tuple[str, ...],
     train_vocab: set[str],
     type_cap: int,
 ) -> ClassMetrics:
@@ -309,7 +296,7 @@ def _compute_class_metrics(
         (form, is_admissible)
         for sentence, is_admissible in zip(sentences, admissible)
         for form, tag in zip(sentence.forms, sentence.tags)
-        if tag in class_tags
+        if tag in class_tags and form not in excluded_forms
     ]
     eligible_counts = Counter(
         form
@@ -364,17 +351,18 @@ def _compute_metrics(
             sentences=sentences,
             admissible=admissible,
             class_tags=class_tags,
+            excluded_forms=EXCLUDED_FORMS[lang].get(class_name, ()),
             train_vocab=train_vocab,
             type_cap=type_cap,
         )
-        for class_name, class_tags in TRACKED_CLASSES_BY_LANG[lang].items()
+        for class_name, class_tags in TRACKED_CLASSES[lang].items()
     }
     max_sample_sizes = {
         class_name: metrics.capped_eligible_token_count
         for class_name, metrics in class_metrics.items()
     }
     # a balanced bin draws N / k tokens from each of its k components
-    for bin_name, components in BALANCED_BINS_BY_LANG[lang].items():
+    for bin_name, components in BALANCED_BINS[lang].items():
         max_sample_sizes[bin_name] = len(components) * min(
             max_sample_sizes[component] for component in components
         )
@@ -513,6 +501,10 @@ def _print_results(
         class_metrics = [
             m.class_metrics[class_name] for m in metrics_by_section
         ]
+        excluded = metadata["excluded_forms"].get(class_name, ())
+        exclusion_note = (
+            f"; excluding {len(excluded)} forms" if excluded else ""
+        )
         rows = [
             (
                 "Gold tokens",
@@ -543,7 +535,10 @@ def _print_results(
             ]
         )
         _write_table(
-            title=f"Target tokens: {class_name} ({', '.join(class_tags)})",
+            title=(
+                f"Target tokens: {class_name} ({', '.join(class_tags)}"
+                f"{exclusion_note})"
+            ),
             section_names=section_names,
             rows=rows,
         )
@@ -679,8 +674,9 @@ def compute_coverage(
                     "corpus_size": corpus_size,
                     "probe_set": PROBE_SETS[lang],
                     "sections": list(sentences_by_section),
-                    "tracked_classes": TRACKED_CLASSES_BY_LANG[lang],
-                    "balanced_bins": BALANCED_BINS_BY_LANG[lang],
+                    "tracked_classes": TRACKED_CLASSES[lang],
+                    "excluded_forms": EXCLUDED_FORMS[lang],
+                    "balanced_bins": BALANCED_BINS[lang],
                     "min_freq": min_freq,
                     "min_sentence_tokens": MIN_SENTENCE_TOKENS,
                     "max_unk_fraction": MAX_UNK_FRACTION,

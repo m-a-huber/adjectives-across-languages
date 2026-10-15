@@ -114,9 +114,7 @@ class CoverageMetrics:
         fields = dict(metrics)
         class_metrics = {
             name: ClassMetrics(**class_metrics_dict)
-            for name, class_metrics_dict in fields.pop(
-                "class_metrics"
-            ).items()
+            for name, class_metrics_dict in fields.pop("class_metrics").items()
         }
         return cls(**fields, class_metrics=class_metrics)
 

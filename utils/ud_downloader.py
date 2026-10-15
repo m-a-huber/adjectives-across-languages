@@ -7,7 +7,6 @@ UD_RELEASE = "r2.18"
 
 TREEBANKS = {
     "en": "UD_English-EWT",
-    "zh": "UD_Chinese-GSDSimp",
     "eu": "UD_Basque-BDT",
 }
 

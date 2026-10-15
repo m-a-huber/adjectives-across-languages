@@ -37,7 +37,7 @@ UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
 PROBE_SETS = {
     "en": "UD_English-EWT (all splits)",
     "eu": "UD_Basque-BDT (all splits)",
-    "zh": "CTB 9.0 news (nw, mz, bn), re-segmented and span-matched",
+    "zh": "CTB 9.0 news (nw, mz, bn), gold segmentation",
 }
 
 # tracked classes as sets of gold tags: UPOS for English and Basque, CTB tags
@@ -70,17 +70,13 @@ MAX_UNK_FRACTION = 0.2
 class ProbeSentence:
     # model input tokens, normalized and pre-tokenized as by the tokenizer
     forms: list[str]
-    # gold tag of each input token; for CTB, None unless the token is
-    # span-matched to a gold word
+    # gold tag of each input token
     tags: list[str | None]
-    # gold tags before re-segmentation (identical to `tags` for UD)
-    gold_tags: list[str | None]
 
 
 @dataclass
 class ClassMetrics:
     gold_token_count: int
-    span_matched_token_count: int
     in_vocab_token_count: int
     eligible_token_count: int
     eligible_type_count: int
@@ -219,9 +215,7 @@ def _load_ud_sentences(
                     )
                 )
                 tags.append(token.get("upos"))
-            sentences.append(
-                ProbeSentence(forms=forms, tags=tags, gold_tags=tags)
-            )
+            sentences.append(ProbeSentence(forms=forms, tags=tags))
     return sentences
 
 
@@ -255,14 +249,13 @@ def _load_ctb_sections(
             ProbeSentence(
                 forms=[
                     _to_single_token(
-                        word=token,
+                        word=word,
                         backend=backend,
                         source=ctb_sentence.sentence_id,
                     )
-                    for token in ctb_sentence.segmented_tokens
+                    for word in ctb_sentence.gold_words
                 ],
-                tags=ctb_sentence.span_matched_tags,
-                gold_tags=list(ctb_sentence.gold_tags),
+                tags=list(ctb_sentence.gold_tags),
             )
         )
     return sentences_by_genre
@@ -311,8 +304,8 @@ def _compute_class_metrics(
     train_vocab: set[str],
     type_cap: int,
 ) -> ClassMetrics:
-    # (form, in admissible sentence) for every span-matched class token
-    matched = [
+    # (form, in admissible sentence) for every class token
+    class_tokens = [
         (form, is_admissible)
         for sentence, is_admissible in zip(sentences, admissible)
         for form, tag in zip(sentence.forms, sentence.tags)
@@ -320,17 +313,14 @@ def _compute_class_metrics(
     ]
     eligible_counts = Counter(
         form
-        for form, is_admissible in matched
+        for form, is_admissible in class_tokens
         if is_admissible and form in train_vocab
     )
     return ClassMetrics(
-        gold_token_count=sum(
-            tag in class_tags
-            for sentence in sentences
-            for tag in sentence.gold_tags
+        gold_token_count=len(class_tokens),
+        in_vocab_token_count=sum(
+            form in train_vocab for form, _ in class_tokens
         ),
-        span_matched_token_count=len(matched),
-        in_vocab_token_count=sum(form in train_vocab for form, _ in matched),
         eligible_token_count=sum(eligible_counts.values()),
         eligible_type_count=len(eligible_counts),
         capped_eligible_token_count=sum(
@@ -452,7 +442,6 @@ def _print_results(
         for metrics in [*results["sections"].values(), results["combined"]]
     ]
     section_names = [metric.section for metric in metrics_by_section]
-    is_span_matched = metadata["language"] == "zh"
     tqdm.write(
         f"Training corpus: {training['token_count']:_} tokens, "
         f"{training['type_count_raw']:_} types, "
@@ -530,25 +519,6 @@ def _print_results(
                 [f"{c.gold_token_count:_}" for c in class_metrics],
             ),
         ]
-        if is_span_matched:
-            rows.append(
-                (
-                    "Span-matched tokens",
-                    [
-                        f"{c.span_matched_token_count:_} ({rate:.1%})"
-                        for c, rate in (
-                            (
-                                c,
-                                _fraction(
-                                    c.span_matched_token_count,
-                                    c.gold_token_count,
-                                ),
-                            )
-                            for c in class_metrics
-                        )
-                    ],
-                )
-            )
         rows.extend(
             [
                 (

@@ -716,20 +716,17 @@ wheels = [
 
 [[package]]
 name = "flash-attn"
-version = "2.8.3.post2"
-source = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp310-cp310-linux_x86_64.whl" }
+version = "2.8.3.post1+cu.12.8.torch.2.8"
+source = { registry = "https://wheels.astral.sh/simple/cu128/" }
 dependencies = [
     { name = "einops" },
     { name = "torch" },
 ]
 wheels = [
-    { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp310-cp310-linux_x86_64.whl", hash = "sha256:203608ec486ec866a64b5debe1ad554b73d70632ee0f939c0b2e017057ecf23f" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "einops" },
-    { name = "torch" },
+    { url = "https://wheels.astral.sh/artifacts/20d479d328a1f9217a5d07baaa236d57b3d6bac4bb8db9f06255e89a04f03072/flash_attn-2.8.3.post1+cu.12.8.torch.2.8-cp310-cp310-manylinux_2_24_x86_64.whl", hash = "sha256:20d479d328a1f9217a5d07baaa236d57b3d6bac4bb8db9f06255e89a04f03072", size = 253467488, upload-time = "2026-10-03T18:49:18Z" },
+    { url = "https://wheels.astral.sh/artifacts/14b1c528d3a18928348aec0c429c8cafcafc473478674d561bf14971146cdb83/flash_attn-2.8.3.post1+cu.12.8.torch.2.8-cp311-cp311-manylinux_2_24_x86_64.whl", hash = "sha256:14b1c528d3a18928348aec0c429c8cafcafc473478674d561bf14971146cdb83", size = 253482530, upload-time = "2026-10-03T18:49:21Z" },
+    { url = "https://wheels.astral.sh/artifacts/b762d5531895bac36f24a64d9598e755e1851e1a814049fdd30006f20cd96875/flash_attn-2.8.3.post1+cu.12.8.torch.2.8-cp312-cp312-manylinux_2_24_x86_64.whl", hash = "sha256:b762d5531895bac36f24a64d9598e755e1851e1a814049fdd30006f20cd96875", size = 253483085, upload-time = "2026-10-03T18:49:26Z" },
+    { url = "https://wheels.astral.sh/artifacts/a91b75f65f42908e4ff1914f5f039c9e81697425dd5aa9733de38cdf2dbf2e41/flash_attn-2.8.3.post1+cu.12.8.torch.2.8-cp313-cp313-manylinux_2_24_x86_64.whl", hash = "sha256:a91b75f65f42908e4ff1914f5f039c9e81697425dd5aa9733de38cdf2dbf2e41", size = 253484374, upload-time = "2026-10-03T18:49:28Z" },
 ]
 
 [[package]]
@@ -2845,7 +2842,7 @@ dependencies = [
     { name = "accelerate" },
     { name = "conllu" },
     { name = "datasets" },
-    { name = "flash-attn", marker = "python_full_version < '3.11'" },
+    { name = "flash-attn" },
     { name = "ftfy" },
     { name = "gudhi" },
     { name = "hanlp" },
@@ -2876,7 +2873,7 @@ requires-dist = [
     { name = "accelerate", specifier = ">=1.10.1" },
     { name = "conllu", specifier = ">=6.0.0" },
     { name = "datasets", specifier = ">=3.2.0" },
-    { name = "flash-attn", url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp310-cp310-linux_x86_64.whl" },
+    { name = "flash-attn", specifier = "==2.8.3.post1+cu.12.8.torch.2.8", index = "https://wheels.astral.sh/simple/cu128/" },
     { name = "ftfy", specifier = ">=6.3.1" },
     { name = "gudhi", specifier = ">=3.13.0" },
     { name = "hanlp", specifier = ">=2.1.5" },

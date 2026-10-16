@@ -9,7 +9,7 @@ dependencies = [
     "accelerate>=1.10.1",
     "conllu>=6.0.0",
     "datasets>=3.2.0",
-    "flash-attn",
+    "flash-attn==2.8.3.post1+cu.12.8.torch.2.8",
     "ftfy>=6.3.1",
     "gudhi>=3.13.0",
     "hanlp>=2.1.5",
@@ -33,5 +33,10 @@ dev = [
     "jupyter>=1.1.1",
 ]
 
+[[tool.uv.index]]
+name = "astral-cu128"
+url = "https://wheels.astral.sh/simple/cu128/"
+explicit = true
+
 [tool.uv.sources]
-flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp310-cp310-linux_x86_64.whl" }
+flash-attn = { index = "astral-cu128" }

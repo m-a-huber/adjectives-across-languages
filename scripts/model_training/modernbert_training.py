@@ -6,9 +6,9 @@ import torch
 from datasets import Dataset, DatasetDict, load_dataset
 from tqdm import tqdm
 from transformers import (
-    AutoModelForMaskedLM,
     DataCollatorForLanguageModeling,
     ModernBertConfig,
+    ModernBertForMaskedLM,
     PreTrainedTokenizerFast,
     Trainer,
     TrainerCallback,
@@ -16,6 +16,10 @@ from transformers import (
     TrainerState,
     TrainingArguments,
     set_seed,
+)
+from transformers.modeling_outputs import MaskedLMOutput
+from transformers.models.modernbert.modeling_modernbert import (
+    _unpad_modernbert_input,  # ruff: ignore[import-private-name]
 )
 
 from config import (
@@ -153,6 +157,83 @@ def _load_paragraph_splits(
     )
 
 
+class SparseModernBertForMaskedLM(ModernBertForMaskedLM):
+    """ModernBertForMaskedLM whose training forward pass works with
+    FlashAttention 2 and sparse prediction.
+
+    In transformers 4.57, the FlashAttention 2 path of
+    `ModernBertForMaskedLM.forward` re-pads the logits to the full padded
+    batch shape. With sparse prediction, logits exist only for the masked
+    positions, so re-padding fails with a shape mismatch (and without sparse
+    prediction it would materialize a (batch, seq_len, vocab) tensor). This
+    forward pass computes the loss on the masked positions and returns their
+    logits without re-padding. All other calls (no labels, other attention
+    implementations) use the original forward pass. The weights and the saved
+    model are identical to those of `ModernBertForMaskedLM`.
+    """
+
+    def forward(
+        self,
+        input_ids: torch.Tensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        labels: torch.Tensor | None = None,
+        **kwargs,
+    ):
+        if (
+            labels is None
+            or input_ids is None
+            or not self.sparse_prediction
+            or self.config._attn_implementation != "flash_attention_2"
+        ):
+            return super().forward(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                labels=labels,
+                **kwargs,
+            )
+        # the Trainer passes `num_items_in_batch` for the loss normalization
+        num_items_in_batch = kwargs.pop("num_items_in_batch", None)
+        self._maybe_set_compile()
+        batch_size, seq_len = input_ids.shape[:2]
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids, dtype=torch.bool)
+        with torch.no_grad():
+            input_ids, indices, cu_seqlens, max_seqlen, _, labels = (
+                _unpad_modernbert_input(
+                    inputs=input_ids,
+                    attention_mask=attention_mask,
+                    labels=labels,
+                )
+            )
+        hidden_states = self.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            indices=indices,
+            cu_seqlens=cu_seqlens,
+            max_seqlen=max_seqlen,
+            batch_size=batch_size,
+            seq_len=seq_len,
+        )[0]
+        assert labels is not None
+        masked = labels != self.sparse_pred_ignore_index
+        hidden_states = hidden_states[masked]
+        logits = (
+            self.compiled_head(hidden_states)
+            if self.config.reference_compile
+            else self.decoder(self.head(hidden_states))
+        )
+        loss = self.loss_function(
+            logits,
+            labels[masked],
+            vocab_size=self.config.vocab_size,
+            num_items_in_batch=num_items_in_batch,
+        )
+        return MaskedLMOutput(
+            loss=loss,
+            logits=logits,  # ty: ignore[invalid-argument-type]
+        )
+
+
 def _make_model(
     tokenizer: PreTrainedTokenizerFast,
     attn_implementation: str,
@@ -179,9 +260,14 @@ def _make_model(
         bos_token_id=tokenizer.cls_token_id,
         eos_token_id=tokenizer.sep_token_id,
     )
-    return AutoModelForMaskedLM.from_config(
+    model = SparseModernBertForMaskedLM._from_config(
         config, attn_implementation=attn_implementation
     )
+    # transformers picks the loss function from the class name; a name not
+    # containing "ForMaskedLM" would silently get the causal LM loss
+    if model.loss_type != "ForMaskedLM":
+        raise RuntimeError(f"Unexpected loss type {model.loss_type!r}")
+    return model
 
 
 def train_model(
@@ -276,6 +362,9 @@ def train_model(
         bf16=True,
         seed=seed,
         eval_strategy="epoch",
+        # only the validation loss is needed; gathering the logits would hold
+        # (masked tokens, vocab) arrays for the whole validation set
+        prediction_loss_only=True,
         # the latest checkpoint is kept (with optimizer state) only to resume
         # an interrupted run; it is deleted after training
         save_strategy="epoch",

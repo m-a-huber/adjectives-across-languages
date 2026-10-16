@@ -1,7 +1,24 @@
 DATA_DIR: str = "data"
+# raw training corpora (news crawl, euscrawl) and probing treebanks (UD, CTB)
+TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
+EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
 OUT_DIR: str = "outfiles"
 
 CORPUS_SIZE: int = 50_000_000
+
+# Minimum training-corpus frequency for a word to be in the vocabulary
+MIN_FREQ: int = 15
+
+# Master seeds, one per repetition (model training and analysis)
+SEEDS: tuple[int, ...] = (42, 69, 420, 1337, 80085)
+
+# Number of training epochs
+NUM_EPOCHS: int = 15
+
+# Robustness check on training length: for this seed, the models after these
+# epochs are kept in addition to the final model
+ROBUSTNESS_SEED: int = 42
+ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 
 ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "zh", "eu")
 

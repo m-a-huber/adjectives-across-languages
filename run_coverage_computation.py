@@ -1,7 +1,7 @@
 import argparse
 
 from config import ADMISSIBLE_LANGS, CORPUS_SIZE
-from scripts.coverage_computation import compute_coverage
+from scripts.corpus_creation.coverage_computation import compute_coverage
 
 
 def parse_args():

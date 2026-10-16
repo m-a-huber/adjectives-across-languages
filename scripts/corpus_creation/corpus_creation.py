@@ -17,12 +17,12 @@ from hanlp.components.tokenizers.transformer import TransformerTaggingTokenizer
 from hanlp.pretrained.tok import CTB9_TOK_ELECTRA_SMALL
 from tqdm import tqdm
 
-from config import ADMISSIBLE_YEARS, DATA_DIR, OUT_DIR
-from utils.download_and_extraction import (
+from config import ADMISSIBLE_YEARS, OUT_DIR, TRAIN_DATA_DIR
+from scripts.utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
 )
-from utils.exceptions import UnsupportedLanguage
+from scripts.utils.exceptions import UnsupportedLanguage
 
 URLS = {
     "en": Template(
@@ -110,7 +110,7 @@ def _get_line_iter_for_year(
     year: str,
 ) -> Generator[str, None, None]:
     archive_file = Path(
-        f"{DATA_DIR}/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
+        f"{TRAIN_DATA_DIR}/{lang}/news_crawl_files/news-docs.{year}.{lang}.filtered.gz"
     )
     if not archive_file.exists():
         url_template = URLS[lang]
@@ -144,14 +144,14 @@ def _get_line_iter_eu(
     verbose: bool,
 ) -> Generator[str, None, None]:
     extracted_jsonl = Path(
-        f"{DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
+        f"{TRAIN_DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl/euscrawl-v1.free.jsonl"
     )
     if extracted_jsonl.exists():
         if verbose:
             tqdm.write(f"Found extracted corpus at {extracted_jsonl}")
     else:
         archive_file = Path(
-            f"{DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
+            f"{TRAIN_DATA_DIR}/eu/euscrawl_files/euscrawl-v1-free-jsonl.tar.bz2"
         )
         if not archive_file.exists():
             url = URLS["eu"]

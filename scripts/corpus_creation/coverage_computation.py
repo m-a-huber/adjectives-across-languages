@@ -10,32 +10,40 @@ from tqdm import tqdm
 
 from config import (
     BALANCED_BINS,
-    DATA_DIR,
+    EVAL_DATA_DIR,
     EXCLUDED_FORMS,
     OUT_DIR,
     TRACKED_CLASSES,
 )
-from scripts.ctb_loading import (
+from scripts.corpus_creation.ctb_loading import (
     CTB_DIR,
     CTB_NEWS_GENRES,
     load_ctb_news_sentences,
 )
-from scripts.tokenizer_creation import (
+from scripts.utils.tokenizer_creation import (
     SPECIAL_TOKENS,
     get_tokenizer,
     get_tokenizer_dir,
 )
-from utils.ud_downloader import TREEBANKS, UD_RELEASE, download_ud_treebank
+from scripts.utils.ud_downloader import (
+    TREEBANKS,
+    UD_RELEASE,
+    download_ud_treebank,
+)
 
 UD_SPLITS = ("train", "dev", "test")
 
 UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
     "en": {
-        split: Path(f"{DATA_DIR}/en/UD_English-EWT/en_ewt-ud-{split}.conllu")
+        split: Path(
+            f"{EVAL_DATA_DIR}/en/UD_English-EWT/en_ewt-ud-{split}.conllu"
+        )
         for split in UD_SPLITS
     },
     "eu": {
-        split: Path(f"{DATA_DIR}/eu/UD_Basque-BDT/eu_bdt-ud-{split}.conllu")
+        split: Path(
+            f"{EVAL_DATA_DIR}/eu/UD_Basque-BDT/eu_bdt-ud-{split}.conllu"
+        )
         for split in UD_SPLITS
     },
 }
@@ -253,7 +261,7 @@ def _ensure_ud_treebank(
     verbose: bool,
 ) -> None:
     treebank = TREEBANKS[lang]
-    destination = Path(DATA_DIR) / lang
+    destination = Path(EVAL_DATA_DIR) / lang
     treebank_dir = destination / treebank
     if not treebank_dir.exists():
         download_ud_treebank(

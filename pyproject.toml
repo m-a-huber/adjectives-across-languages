@@ -9,6 +9,7 @@ dependencies = [
     "accelerate>=1.10.1",
     "conllu>=6.0.0",
     "datasets>=3.2.0",
+    "flash-attn",
     "ftfy>=6.3.1",
     "gudhi>=3.13.0",
     "hanlp>=2.1.5",
@@ -19,8 +20,9 @@ dependencies = [
     "polars>=1.42.1",
     "scikit-learn>=1.6.1",
     "stanza>=1.14.0",
+    "tensorboard>=2.21.0",
     "tokenizers>=0.21.0",
-    "torch>=2.6.0",
+    "torch==2.8.*",
     "tqdm>=4.67.1",
     "transformers>=4.48.3",
     "umap-learn>=0.5.9.post2",
@@ -30,3 +32,6 @@ dependencies = [
 dev = [
     "jupyter>=1.1.1",
 ]
+
+[tool.uv.sources]
+flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp310-cp310-linux_x86_64.whl" }

@@ -3,9 +3,9 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from config import DATA_DIR
+from config import EVAL_DATA_DIR
 
-CTB_DIR = Path(f"{DATA_DIR}/zh/ctb_9.0")
+CTB_DIR = Path(f"{EVAL_DATA_DIR}/zh/ctb_9.0")
 CTB_POSTAGGED_DIR = CTB_DIR / "data" / "postagged"
 
 # newswire, magazine, broadcast news

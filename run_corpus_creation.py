@@ -7,7 +7,7 @@ from config import (  # ruff:ignore[module-import-not-at-top-of-file]
     ADMISSIBLE_LANGS,
     CORPUS_SIZE,
 )
-from scripts.corpus_creation import (  # ruff:ignore[module-import-not-at-top-of-file]
+from scripts.corpus_creation.corpus_creation import (  # ruff:ignore[module-import-not-at-top-of-file]
     make_corpus,
     make_stats_file,
 )

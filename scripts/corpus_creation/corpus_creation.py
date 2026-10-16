@@ -17,7 +17,7 @@ from hanlp.components.tokenizers.transformer import TransformerTaggingTokenizer
 from hanlp.pretrained.tok import CTB9_TOK_ELECTRA_SMALL
 from tqdm import tqdm
 
-from config import ADMISSIBLE_YEARS, OUT_DIR, TRAIN_DATA_DIR
+from config import ADMISSIBLE_YEARS, CORPUS_OUT_DIR, TRAIN_DATA_DIR
 from scripts.utils.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
@@ -348,7 +348,7 @@ def make_corpus(
     verbose: bool,
 ) -> None:
     outfile_corpus = Path(
-        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+        f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
     )
     if outfile_corpus.exists() and not overwrite:
         if verbose:
@@ -528,7 +528,7 @@ def make_stats_file(
     verbose: bool,
 ) -> None:
     outfile_stats = Path(
-        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
+        f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}_stats.json"
     )
     if outfile_stats.exists() and not overwrite:
         if verbose:
@@ -538,7 +538,7 @@ def make_stats_file(
         return
     try:
         corpus_path = Path(
-            f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+            f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
         )
         if not corpus_path.exists():
             raise FileNotFoundError(

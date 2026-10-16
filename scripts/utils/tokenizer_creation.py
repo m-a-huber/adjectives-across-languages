@@ -13,7 +13,7 @@ from tokenizers import (
 from tqdm import tqdm
 from transformers import PreTrainedTokenizerFast
 
-from config import OUT_DIR
+from config import CORPUS_OUT_DIR
 
 UNK_TOKEN = "[UNK]"
 SEP_TOKEN = "[SEP]"
@@ -57,7 +57,7 @@ def get_tokenizer_dir(
     min_frequency: int,
 ) -> Path:
     return Path(
-        f"{OUT_DIR}/{lang}/tokenizer_{lang}_{corpus_size:_}_"
+        f"{CORPUS_OUT_DIR}/{lang}/tokenizer_{lang}_{corpus_size:_}_"
         f"min_freq_{min_frequency}"
     )
 
@@ -125,7 +125,9 @@ def get_tokenizer(
         if verbose:
             tqdm.write(f"Found tokenizer at {tokenizer_dir}; not overwriting")
         return tokenizer
-    corpus_path = Path(f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
+    corpus_path = Path(
+        f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+    )
     if not corpus_path.exists():
         raise FileNotFoundError(f"No training corpus found at {corpus_path}")
     if verbose:

@@ -2,7 +2,10 @@ DATA_DIR: str = "data"
 # raw training corpora (news crawl, euscrawl) and probing treebanks (UD, CTB)
 TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
 EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
-OUT_DIR: str = "outfiles"
+# training corpora, their tokenizers and coverage reports
+CORPUS_OUT_DIR: str = "outfiles_corpus"
+# trained models
+MODEL_OUT_DIR: str = "outfiles_model"
 
 CORPUS_SIZE: int = 50_000_000
 

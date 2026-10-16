@@ -10,9 +10,9 @@ from tqdm import tqdm
 
 from config import (
     BALANCED_BINS,
+    CORPUS_OUT_DIR,
     EVAL_DATA_DIR,
     EXCLUDED_FORMS,
-    OUT_DIR,
     TRACKED_CLASSES,
 )
 from scripts.corpus_creation.ctb_loading import (
@@ -116,7 +116,7 @@ def _get_outfile_coverage(
     type_cap: int,
 ) -> Path:
     return Path(
-        f"{OUT_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_min_freq_"
+        f"{CORPUS_OUT_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_min_freq_"
         f"{min_freq}_type_cap_{type_cap}.json"
     )
 
@@ -594,7 +594,7 @@ def compute_coverage(
     if top_k_oov < 1:
         raise ValueError("`top_k_oov` must be >= 1")
     training_path = Path(
-        f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+        f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
     )
     outfile_coverage = _get_outfile_coverage(
         lang=lang,

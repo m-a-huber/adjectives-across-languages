@@ -18,7 +18,12 @@ from transformers import (
     set_seed,
 )
 
-from config import OUT_DIR, ROBUSTNESS_EPOCHS, ROBUSTNESS_SEED
+from config import (
+    CORPUS_OUT_DIR,
+    MODEL_OUT_DIR,
+    ROBUSTNESS_EPOCHS,
+    ROBUSTNESS_SEED,
+)
 from scripts.utils.tokenizer_creation import get_tokenizer
 
 # Architecture
@@ -59,7 +64,7 @@ def get_model_dir(
     seed: int,
 ) -> Path:
     return Path(
-        f"{OUT_DIR}/{lang}/models_{lang}_{corpus_size:_}_min_freq_"
+        f"{MODEL_OUT_DIR}/{lang}/models_{lang}_{corpus_size:_}_min_freq_"
         f"{min_freq}_epochs_{num_epochs}/seed_{seed}"
     )
 
@@ -218,7 +223,9 @@ def train_model(
         return
     if overwrite and model_dir.exists():
         shutil.rmtree(model_dir)
-    corpus_path = Path(f"{OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl")
+    corpus_path = Path(
+        f"{CORPUS_OUT_DIR}/{lang}/corpus_{lang}_{corpus_size:_}.jsonl"
+    )
     if not corpus_path.exists():
         raise FileNotFoundError(f"Training corpus not found at {corpus_path}")
     # never retrain the tokenizer here: the vocabulary must match the one

@@ -68,7 +68,7 @@ def parse_args():
     parser.add_argument(
         "--per-device-batch-size",
         type=int,
-        default=256,
+        default=128,
         help=(
             "Per-device batch size; must divide the effective batch size of "
             "256 (the rest is gradient accumulation)"

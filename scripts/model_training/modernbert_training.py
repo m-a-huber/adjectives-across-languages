@@ -172,7 +172,7 @@ class SparseModernBertForMaskedLM(ModernBertForMaskedLM):
     model are identical to those of `ModernBertForMaskedLM`.
     """
 
-    def forward(
+    def forward(  # ty: ignore[invalid-mutable-override]
         self,
         input_ids: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,

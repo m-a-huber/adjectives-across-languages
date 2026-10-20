@@ -6,6 +6,10 @@ EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
 CORPUS_OUT_DIR: str = "outfiles_corpus"
 # trained models
 MODEL_OUT_DIR: str = "outfiles_model"
+# extracted embeddings, metadata and centering statistics of the probe data
+PROBING_OUT_DIR: str = "outfiles_probing"
+# subsamples, separation metrics and figures
+ANALYSIS_OUT_DIR: str = "outfiles_analysis"
 
 CORPUS_SIZE: int = 50_000_000
 
@@ -47,37 +51,39 @@ ADMISSIBLE_YEARS: dict[str, tuple[str, ...]] = {
 }
 
 TRACKED_CLASSES: dict[str, dict[str, tuple[str, ...]]] = {
-    "en": {"NOUN": ("NOUN",), "ADJ": ("ADJ",), "VERB": ("VERB",)},
-    "eu": {"NOUN": ("NOUN",), "ADJ": ("ADJ",), "VERB": ("VERB",)},
+    "en": {
+        "ADJ": ("ADJ",),
+        "NOUN": (
+            "NOUN",
+            "PROPN",
+        ),
+        "VERB": (
+            "AUX",
+            "VERB",
+        ),
+    },
+    "eu": {
+        "ADJ": ("ADJ",),
+        "NOUN": (
+            "NOUN",
+            "PROPN",
+        ),
+        "VERB": (
+            "AUX",
+            "VERB",
+        ),
+    },
     "zh": {
-        "NOUN": ("NN", "NT"),
         "ADJ_JJ": ("JJ",),
         "ADJ_VA": ("VA",),
-        "VERB": ("VV", "VE"),
-    },
-}
-
-EXCLUDED_FORMS: dict[str, dict[str, tuple[str, ...]]] = {
-    "en": {},
-    "eu": {},
-    "zh": {
+        "NOUN": (
+            "NN",
+            "NR",
+        ),
         "VERB": (
-            "能",
-            "能够",
-            "会",
-            "可以",
-            "可能",
-            "要",
-            "应",
-            "应该",
-            "应当",
-            "该",
-            "得",
-            "必须",
-            "须",
-            "敢",
-            "肯",
-            "愿意",
+            "VC",
+            "VE",
+            "VV",
         ),
     },
 }

@@ -4,68 +4,32 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import conllu
 from tokenizers import Tokenizer
 from tqdm import tqdm
 
 from config import (
     BALANCED_BINS,
     CORPUS_OUT_DIR,
-    EVAL_DATA_DIR,
-    EXCLUDED_FORMS,
+    PROBE_SETS,
     TRACKED_CLASSES,
 )
-from scripts.corpus_creation.ctb_loading import (
-    CTB_DIR,
-    CTB_NEWS_GENRES,
-    load_ctb_news_sentences,
+from scripts.corpus_creation.ctb_loading import CTB_DIR
+from scripts.probing.probe_loading import (
+    MAX_UNK_FRACTION,
+    MIN_SENTENCE_TOKENS,
+    PROBE_DATA,
+    UD_PATHS_BY_LANG,
+    ProbeSentence,
+    check_binning_config,
+    is_admissible,
+    load_probe_sections,
+    split_into_tokens,
 )
 from scripts.utils.tokenizer_creation import (
     SPECIAL_TOKENS,
     get_tokenizer,
     get_tokenizer_dir,
 )
-from scripts.utils.ud_downloader import (
-    TREEBANKS,
-    UD_RELEASE,
-    download_ud_treebank,
-)
-
-UD_SPLITS = ("train", "dev", "test")
-
-UD_PATHS_BY_LANG: dict[str, dict[str, Path]] = {
-    "en": {
-        split: Path(
-            f"{EVAL_DATA_DIR}/en/UD_English-EWT/en_ewt-ud-{split}.conllu"
-        )
-        for split in UD_SPLITS
-    },
-    "eu": {
-        split: Path(
-            f"{EVAL_DATA_DIR}/eu/UD_Basque-BDT/eu_bdt-ud-{split}.conllu"
-        )
-        for split in UD_SPLITS
-    },
-}
-
-PROBE_SETS = {
-    "en": "UD_English-EWT (all splits)",
-    "eu": "UD_Basque-BDT (all splits)",
-    "zh": "CTB 9.0 news (nw, mz, bn), gold segmentation",
-}
-
-# admissible sentences have at least this many tokens...
-MIN_SENTENCE_TOKENS = 5
-# ...and at most this fraction of them mapped to UNK
-MAX_UNK_FRACTION = 0.2
-
-
-@dataclass
-class ProbeSentence:
-    # model input tokens, normalized and pre-tokenized as by the tokenizer
-    forms: list[str]
-    # gold tag of each input token
-    tags: list[str | None]
 
 
 @dataclass
@@ -93,7 +57,7 @@ class CoverageMetrics:
     oov_type_count: int
     top_oov_types: list[tuple[str, int]]
     class_metrics: dict[str, ClassMetrics]
-    # largest per-class sample size N available under the per-type cap
+    # Largest per-class sample size N available under the per-type cap
     max_sample_sizes: dict[str, int]
 
     @classmethod
@@ -119,33 +83,6 @@ def _get_outfile_coverage(
         f"{CORPUS_OUT_DIR}/{lang}/coverage_{lang}_{corpus_size:_}_min_freq_"
         f"{min_freq}_type_cap_{type_cap}.json"
     )
-
-
-def _split_into_tokens(
-    text: str,
-    backend: Tokenizer,
-) -> list[str]:
-    # Applies the tokenizer's normalizer and pre-tokenizer, but not its vocab
-    # lookup, so that OOV words are kept rather than mapped to UNK
-    normalized = backend.normalizer.normalize_str(text)
-    return [
-        token
-        for token, _ in backend.pre_tokenizer.pre_tokenize_str(normalized)
-    ]
-
-
-def _to_single_token(
-    word: str,
-    backend: Tokenizer,
-    source: str,
-) -> str:
-    word_tokens = _split_into_tokens(text=word, backend=backend)
-    if len(word_tokens) != 1:
-        raise ValueError(
-            f"Word {word!r} in {source} does not map to exactly one "
-            f"tokenizer token: {word_tokens}"
-        )
-    return word_tokens[0]
 
 
 def _fraction(
@@ -177,125 +114,16 @@ def _load_training_counts(
                 raise ValueError(
                     f"Non-string 'text' in {corpus_path} at line {line_no}"
                 )
-            tokens = _split_into_tokens(text=text, backend=backend)
+            tokens = split_into_tokens(text=text, backend=backend)
             token_counts.update(tokens)
             total_tokens += len(tokens)
     return token_counts, total_tokens
-
-
-def _load_ud_sentences(
-    conllu_path: Path,
-    backend: Tokenizer,
-) -> list[ProbeSentence]:
-    sentences: list[ProbeSentence] = []
-    with open(conllu_path, encoding="utf-8") as f_in:
-        for sentence in conllu.parse_incr(f_in):
-            forms: list[str] = []
-            tags: list[str | None] = []
-            for token in sentence:
-                # skip multiword-token ranges and empty nodes
-                if not isinstance(token.get("id"), int):
-                    continue
-                form = token.get("form")
-                if not isinstance(form, str):
-                    raise ValueError(
-                        f"Non-string FORM encountered in {conllu_path}"
-                    )
-                forms.append(
-                    _to_single_token(
-                        word=form,
-                        backend=backend,
-                        source=str(conllu_path),
-                    )
-                )
-                tags.append(token.get("upos"))
-            sentences.append(ProbeSentence(forms=forms, tags=tags))
-    return sentences
-
-
-def _load_ud_sections(
-    lang: str,
-    backend: Tokenizer,
-    verbose: bool,
-) -> dict[str, list[ProbeSentence]]:
-    ud_paths = UD_PATHS_BY_LANG[lang]
-    _ensure_ud_treebank(lang=lang, ud_paths=ud_paths, verbose=verbose)
-    sentences_by_split: dict[str, list[ProbeSentence]] = {}
-    for split, ud_path in ud_paths.items():
-        if verbose:
-            tqdm.write(f"Loading UD split '{split}' from {ud_path}")
-        sentences_by_split[split] = _load_ud_sentences(
-            conllu_path=ud_path,
-            backend=backend,
-        )
-    return sentences_by_split
-
-
-def _load_ctb_sections(
-    backend: Tokenizer,
-    verbose: bool,
-) -> dict[str, list[ProbeSentence]]:
-    sentences_by_genre: dict[str, list[ProbeSentence]] = {
-        genre: [] for genre in CTB_NEWS_GENRES
-    }
-    for ctb_sentence in load_ctb_news_sentences(verbose=verbose):
-        sentences_by_genre[ctb_sentence.genre].append(
-            ProbeSentence(
-                forms=[
-                    _to_single_token(
-                        word=word,
-                        backend=backend,
-                        source=ctb_sentence.sentence_id,
-                    )
-                    for word in ctb_sentence.gold_words
-                ],
-                tags=list(ctb_sentence.gold_tags),
-            )
-        )
-    return sentences_by_genre
-
-
-def _ensure_ud_treebank(
-    lang: str,
-    ud_paths: dict[str, Path],
-    verbose: bool,
-) -> None:
-    treebank = TREEBANKS[lang]
-    destination = Path(EVAL_DATA_DIR) / lang
-    treebank_dir = destination / treebank
-    if not treebank_dir.exists():
-        download_ud_treebank(
-            treebank=treebank,
-            destination=destination,
-            release=UD_RELEASE,
-            verbose=verbose,
-        )
-    missing_ud = [path for path in ud_paths.values() if not path.exists()]
-    if missing_ud:
-        missing_joined = ", ".join(str(path) for path in missing_ud)
-        raise FileNotFoundError(
-            f"Expected UD files are missing after availability check: "
-            f"{missing_joined}"
-        )
-
-
-def _is_admissible(
-    sentence: ProbeSentence,
-    train_vocab: set[str],
-) -> bool:
-    n_tokens = len(sentence.forms)
-    n_unk = sum(form not in train_vocab for form in sentence.forms)
-    return (
-        n_tokens >= MIN_SENTENCE_TOKENS
-        and n_unk <= MAX_UNK_FRACTION * n_tokens
-    )
 
 
 def _compute_class_metrics(
     sentences: list[ProbeSentence],
     admissible: list[bool],
     class_tags: tuple[str, ...],
-    excluded_forms: tuple[str, ...],
     train_vocab: set[str],
     type_cap: int,
 ) -> ClassMetrics:
@@ -304,7 +132,7 @@ def _compute_class_metrics(
         (form, is_admissible)
         for sentence, is_admissible in zip(sentences, admissible)
         for form, tag in zip(sentence.forms, sentence.tags)
-        if tag in class_tags and form not in excluded_forms
+        if tag in class_tags
     ]
     eligible_counts = Counter(
         form
@@ -351,7 +179,7 @@ def _compute_metrics(
         key=lambda x: (-x[1], x[0]),
     )[:top_k_oov]
     admissible = [
-        _is_admissible(sentence=sentence, train_vocab=train_vocab)
+        is_admissible(sentence=sentence, train_vocab=train_vocab)
         for sentence in sentences
     ]
     class_metrics = {
@@ -359,7 +187,6 @@ def _compute_metrics(
             sentences=sentences,
             admissible=admissible,
             class_tags=class_tags,
-            excluded_forms=EXCLUDED_FORMS[lang].get(class_name, ()),
             train_vocab=train_vocab,
             type_cap=type_cap,
         )
@@ -369,7 +196,7 @@ def _compute_metrics(
         class_name: metrics.capped_eligible_token_count
         for class_name, metrics in class_metrics.items()
     }
-    # a balanced bin draws N / k tokens from each of its k components
+    # A balanced bin draws N / k tokens from each of its k components
     for bin_name, components in BALANCED_BINS[lang].items():
         max_sample_sizes[bin_name] = len(components) * min(
             max_sample_sizes[component] for component in components
@@ -404,7 +231,7 @@ def _write_table(
     section_names: list[str],
     rows: list[tuple[str, list[str]]],
 ) -> None:
-    # metrics as rows, sections as columns
+    # Metrics as rows, sections as columns
     label_width = max(len(label) for label, _ in rows)
     col_widths = [
         max(len(name), *(len(values[i]) for _, values in rows))
@@ -444,7 +271,7 @@ def _print_results(
         f"{training['type_count_thresholded']:_} types with frequency >= "
         f"{metadata['min_freq']}"
     )
-    tqdm.write(f"Probe set: {metadata['probe_set']}")
+    tqdm.write(f"Probe data: {metadata['probe_data']}")
     _write_table(
         title="Coverage of probing data by training vocabulary",
         section_names=section_names,
@@ -509,10 +336,6 @@ def _print_results(
         class_metrics = [
             m.class_metrics[class_name] for m in metrics_by_section
         ]
-        excluded = metadata["excluded_forms"].get(class_name, ())
-        exclusion_note = (
-            f"; excluding {len(excluded)} forms" if excluded else ""
-        )
         rows = [
             (
                 "Gold tokens",
@@ -543,10 +366,7 @@ def _print_results(
             ]
         )
         _write_table(
-            title=(
-                f"Target tokens: {class_name} ({', '.join(class_tags)}"
-                f"{exclusion_note})"
-            ),
+            title=f"Target tokens: {class_name} ({', '.join(class_tags)})",
             section_names=section_names,
             rows=rows,
         )
@@ -566,12 +386,16 @@ def _print_results(
                 )
                 for bin_name in metrics_by_section[0].max_sample_sizes
             ),
-            (
-                "Binding (min over classes)",
-                [
-                    f"{min(m.max_sample_sizes.values()):_}"
-                    for m in metrics_by_section
-                ],
+            # N is shared by all classes of a probe set
+            *(
+                (
+                    f"Probe set {probe_set} (min over its classes)",
+                    [
+                        f"{min(m.max_sample_sizes[c] for c in roles.values()):_}"  # ruff: ignore[line-too-long]
+                        for m in metrics_by_section
+                    ],
+                )
+                for probe_set, roles in metadata["probe_sets"].items()
             ),
         ],
     )
@@ -587,6 +411,7 @@ def compute_coverage(
     overwrite: bool,
     verbose: bool,
 ) -> None:
+    check_binning_config(lang)
     if min_freq < 1:
         raise ValueError("`min_freq` must be >= 1")
     if type_cap < 1:
@@ -635,18 +460,14 @@ def compute_coverage(
             )
             if verbose:
                 tqdm.write("Loading probing data...")
+            sentences_by_section = load_probe_sections(
+                lang=lang,
+                backend=backend,
+                verbose=verbose,
+            )
             if lang == "zh":
-                sentences_by_section = _load_ctb_sections(
-                    backend=backend,
-                    verbose=verbose,
-                )
                 probe_paths: str | dict[str, str] = str(CTB_DIR)
             else:
-                sentences_by_section = _load_ud_sections(
-                    lang=lang,
-                    backend=backend,
-                    verbose=verbose,
-                )
                 probe_paths = {
                     split: str(path)
                     for split, path in UD_PATHS_BY_LANG[lang].items()
@@ -680,11 +501,11 @@ def compute_coverage(
                 "metadata": {
                     "language": lang,
                     "corpus_size": corpus_size,
-                    "probe_set": PROBE_SETS[lang],
+                    "probe_data": PROBE_DATA[lang],
                     "sections": list(sentences_by_section),
                     "tracked_classes": TRACKED_CLASSES[lang],
-                    "excluded_forms": EXCLUDED_FORMS[lang],
                     "balanced_bins": BALANCED_BINS[lang],
+                    "probe_sets": PROBE_SETS[lang],
                     "min_freq": min_freq,
                     "min_sentence_tokens": MIN_SENTENCE_TOKENS,
                     "max_unk_fraction": MAX_UNK_FRACTION,

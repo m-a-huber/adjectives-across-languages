@@ -129,7 +129,7 @@ def _iter_lines_by_year(
     lang: str,
     verbose: bool,
 ) -> Iterable[tuple[str | None, Generator[str, None, None]]]:
-    # yields (year, line_iter) pairs so a finished year's archive can be
+    # Yields (year, line_iter) pairs so a finished year's archive can be
     # abandoned without reading the rest of its file
     if lang in {"en", "zh"}:
         for year in ADMISSIBLE_YEARS[lang]:
@@ -173,7 +173,7 @@ def _get_year_month_source(
     line: str,
     lang: str,
 ) -> tuple[str | None, str | None, str | None]:
-    # extracts year/month/source without decoding document text
+    # Extracts year/month/source without decoding document text
     if lang in {"en", "zh"}:
         cols = line.rstrip("\n").split("\t")
         doc_year, doc_month, doc_source = cols[0][0:4], cols[0][4:6], None
@@ -189,13 +189,13 @@ def _get_year_month_source(
         )
     else:
         raise UnsupportedLanguage(lang)
-    # pad year and month with leading zeros to length 4 and 2, respectively
+    # Pad year and month with leading zeros to length 4 and 2, respectively
     doc_year, doc_month = doc_year.zfill(4), doc_month.zfill(2)
     return doc_year, doc_month, doc_source
 
 
 def _strip_invisible_chars(text: str) -> str:
-    # drops Unicode "format" chars (e.g. soft hyphens, zero-width spaces)
+    # Drops Unicode "format" chars (e.g. soft hyphens, zero-width spaces)
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
@@ -227,7 +227,7 @@ def _process_doc_text(
         pipeline = make_pipeline(lang)
     lines = text.splitlines()
     if isinstance(pipeline, TransformerTaggingTokenizer):
-        # segment all non-empty lines of the document in one batch
+        # Segment all non-empty lines of the document in one batch
         non_empty_lines = [line for line in lines if line.strip()]
         spans_by_line = iter(segment_zh(pipeline, non_empty_lines))
         return "\n".join(
@@ -263,7 +263,7 @@ def _make_corpus_eu(
     corpus_size: int,
     verbose: bool,
 ) -> None:
-    # euscrawl is a single file with docs roughly uniform over years, so no
+    # EusCrawl is a single file with docs roughly uniform over years, so no
     # per-year quota needed
     pipeline = make_pipeline("eu")
     doc_source_out = _get_doc_source_out("eu")
@@ -289,19 +289,19 @@ def _make_corpus_eu(
                         or doc_month is None
                     ):
                         continue
-                    # skip non-news Basque documents
+                    # Skip non-news Basque documents
                     if doc_source_in in NON_NEWS_SOURCES_EU:
                         continue
                     doc_text = _get_doc_text(line=line, lang="eu")
                     if doc_text is None:
                         continue
-                    # segment into words to match the probe data
+                    # Segment into words to match the probe data
                     doc_text = _process_doc_text(
                         lang="eu",
                         text=doc_text,
                         pipeline=pipeline,
                     )
-                    # remove empty lines
+                    # Remove empty lines
                     doc_text = "\n".join(
                         [
                             line
@@ -365,7 +365,7 @@ def make_corpus(
             outfile_corpus.parent.mkdir(parents=True, exist_ok=True)
             with open(outfile_corpus, "w", encoding="utf-8") as f_out:
                 word_counts_by_year: dict[str, int] = dict.fromkeys(years, 0)
-                # quotas can grow when an earlier year's quota is left unmet
+                # Quotas can grow when an earlier year's quota is left unmet
                 year_quotas: dict[str, int] = dict.fromkeys(
                     years, corpus_size_per_year
                 )
@@ -384,11 +384,11 @@ def make_corpus(
                         if all_done:
                             break
                         for line in line_iter:
-                            # early stopping if all years have enough words
+                            # Early stopping if all years have enough words
                             if n_completed_years == n_total_years:
                                 all_done = True
                                 break
-                            # abandon a year's remaining lines once satisfied
+                            # Abandon a year's remaining lines once satisfied
                             if (
                                 year_key is not None
                                 and year_is_complete[year_key]
@@ -396,45 +396,45 @@ def make_corpus(
                                 break
                             if not line:
                                 continue
-                            # parse of year/month, without decoding text
+                            # Parse of year/month, without decoding text
                             doc_year, doc_month, _ = _get_year_month_source(
                                 line=line,
                                 lang=lang,
                             )
-                            # skip doc if year/month non-admissible or invalid
+                            # Skip doc if year/month non-admissible or invalid
                             if (
                                 doc_year not in ADMISSIBLE_YEARS[lang]
                                 or doc_month is None
                             ):
                                 continue
-                            # skip line if year total already achieved
+                            # Skip line if year total already achieved
                             if (
                                 word_counts_by_year[doc_year]
                                 >= year_quotas[doc_year]
                             ):
                                 continue
-                            # decode the text
+                            # Decode the text
                             doc_text = _get_doc_text(line=line, lang=lang)
                             if doc_text is None:
                                 continue
-                            # skip non-British and non-American English docs
+                            # Skip non-British and non-American English docs
                             if lang == "en" and abclf.get_variant(
                                 doc_text
                             ) not in {"A", "B"}:
                                 continue
-                            # skip non-simplified Chinese documents
+                            # Skip non-simplified Chinese documents
                             if (
                                 lang == "zh"
                                 and not hanzidentifier.is_simplified(doc_text)
                             ):
                                 continue
-                            # segment into words to match the probe data
+                            # Segment into words to match the probe data
                             doc_text = _process_doc_text(
                                 lang=lang,
                                 text=doc_text,
                                 pipeline=pipeline,
                             )
-                            # remove empty lines
+                            # Remove empty lines
                             doc_text = "\n".join(
                                 [
                                     line
@@ -471,7 +471,7 @@ def make_corpus(
                             pbar.update(doc_n_words)
                         line_iter.close()
                         if year_key is not None and not all_done:
-                            # carry over any unmet quota to the next year
+                            # Carry over any unmet quota to the next year
                             deficit = (
                                 year_quotas[year_key]
                                 - word_counts_by_year[year_key]

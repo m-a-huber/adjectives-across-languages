@@ -1,14 +1,14 @@
 DATA_DIR: str = "data"
-# raw training corpora (news crawl, euscrawl) and probing treebanks (UD, CTB)
+# Raw training corpora (news crawl, euscrawl) and probing treebanks (UD, CTB)
 TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
 EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
-# training corpora, their tokenizers and coverage reports
+# Training corpora, their tokenizers and coverage reports
 CORPUS_OUT_DIR: str = "outfiles_corpus"
-# trained models
+# Trained models
 MODEL_OUT_DIR: str = "outfiles_model"
-# extracted embeddings, metadata and centering statistics of the probe data
+# Extracted embeddings, metadata and centering statistics of the probe data
 PROBING_OUT_DIR: str = "outfiles_probing"
-# subsamples, separation metrics and figures
+# Subsamples, separation metrics and figures
 ANALYSIS_OUT_DIR: str = "outfiles_analysis"
 
 CORPUS_SIZE: int = 50_000_000
@@ -92,4 +92,21 @@ BALANCED_BINS: dict[str, dict[str, tuple[str, ...]]] = {
     "en": {},
     "eu": {},
     "zh": {"ADJ_JJ+VA": ("ADJ_JJ", "ADJ_VA")},
+}
+
+# Probe sets per language: the class or balanced bin used as the adjective,
+# noun and verb class. zh has one probe set per analysis of Chinese
+# adjectives; all three share the same NOUN and VERB classes.
+PROBE_SETS: dict[str, dict[str, dict[str, str]]] = {
+    "en": {
+        "en": {"ADJ": "ADJ", "NOUN": "NOUN", "VERB": "VERB"},
+    },
+    "eu": {
+        "eu": {"ADJ": "ADJ", "NOUN": "NOUN", "VERB": "VERB"},
+    },
+    "zh": {
+        "zh_JJ+VA": {"ADJ": "ADJ_JJ+VA", "NOUN": "NOUN", "VERB": "VERB"},
+        "zh_JJ": {"ADJ": "ADJ_JJ", "NOUN": "NOUN", "VERB": "VERB"},
+        "zh_VA": {"ADJ": "ADJ_VA", "NOUN": "NOUN", "VERB": "VERB"},
+    },
 }

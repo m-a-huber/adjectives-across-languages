@@ -191,7 +191,7 @@ class SparseModernBertForMaskedLM(ModernBertForMaskedLM):
                 labels=labels,
                 **kwargs,
             )
-        # the Trainer passes `num_items_in_batch` for the loss normalization
+        # The Trainer passes `num_items_in_batch` for the loss normalization
         num_items_in_batch = kwargs.pop("num_items_in_batch", None)
         self._maybe_set_compile()
         batch_size, seq_len = input_ids.shape[:2]
@@ -253,7 +253,7 @@ def _make_model(
         tie_word_embeddings=True,
         sparse_prediction=True,
         deterministic_flash_attn=DETERMINISTIC_FLASH_ATTN,
-        # the config defaults are ModernBERT's own vocabulary ids
+        # The config defaults are ModernBERT's own vocabulary ids
         pad_token_id=tokenizer.pad_token_id,
         cls_token_id=tokenizer.cls_token_id,
         sep_token_id=tokenizer.sep_token_id,
@@ -263,7 +263,7 @@ def _make_model(
     model = SparseModernBertForMaskedLM._from_config(
         config, attn_implementation=attn_implementation
     )
-    # transformers picks the loss function from the class name; a name not
+    # Transformers picks the loss function from the class name; a name not
     # containing "ForMaskedLM" would silently get the causal LM loss
     if model.loss_type != "ForMaskedLM":
         raise RuntimeError(f"Unexpected loss type {model.loss_type!r}")
@@ -314,7 +314,7 @@ def train_model(
     )
     if not corpus_path.exists():
         raise FileNotFoundError(f"Training corpus not found at {corpus_path}")
-    # never retrain the tokenizer here: the vocabulary must match the one
+    # Never retrain the tokenizer here: the vocabulary must match the one
     # used for the coverage computation and probing
     tokenizer = get_tokenizer(
         lang=lang,
@@ -335,7 +335,7 @@ def train_model(
             f"{len(splits['train']):_} training and {len(splits['test']):_} "
             "validation paragraphs"
         )
-    # seeds model initialization; data order and masking are seeded by the
+    # Seeds model initialization; data order and masking are seeded by the
     # Trainer from `args.seed`
     set_seed(seed)
     model = _make_model(
@@ -362,10 +362,10 @@ def train_model(
         bf16=True,
         seed=seed,
         eval_strategy="epoch",
-        # only the validation loss is needed; gathering the logits would hold
+        # Only the validation loss is needed; gathering the logits would hold
         # (masked tokens, vocab) arrays for the whole validation set
         prediction_loss_only=True,
-        # the latest checkpoint is kept (with optimizer state) only to resume
+        # The latest checkpoint is kept (with optimizer state) only to resume
         # an interrupted run; it is deleted after training
         save_strategy="epoch",
         save_total_limit=1,
@@ -379,7 +379,7 @@ def train_model(
     callbacks = (
         [
             EpochModelSaver(
-                # epochs at or beyond the last one would duplicate the
+                # Epochs at or beyond the last one would duplicate the
                 # final model
                 epochs=tuple(e for e in ROBUSTNESS_EPOCHS if e < num_epochs),
                 model_dir=model_dir,

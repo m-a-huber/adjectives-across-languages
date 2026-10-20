@@ -8,7 +8,7 @@ from config import EVAL_DATA_DIR
 CTB_DIR = Path(f"{EVAL_DATA_DIR}/zh/ctb_9.0")
 CTB_POSTAGGED_DIR = CTB_DIR / "data" / "postagged"
 
-# newswire, magazine, broadcast news
+# Newswire, magazine, broadcast news
 CTB_NEWS_GENRES = ("nw", "mz", "bn")
 
 

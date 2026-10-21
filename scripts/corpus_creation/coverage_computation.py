@@ -14,7 +14,7 @@ from config import (
     TRACKED_CLASSES,
 )
 from scripts.corpus_creation.ctb_loading import CTB_DIR
-from scripts.probing.probe_loading import (
+from scripts.utils.probe_loading import (
     MAX_UNK_FRACTION,
     MIN_SENTENCE_TOKENS,
     PROBE_DATA,

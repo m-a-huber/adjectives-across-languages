@@ -12,10 +12,9 @@ from transformers import AutoModel, PreTrainedTokenizerFast
 from config import PROBING_OUT_DIR
 from scripts.model_training.modernbert_training import (
     FINAL_MODEL_FILE,
-    MAX_LENGTH,
     get_model_dir,
 )
-from scripts.probing.probe_loading import (
+from scripts.utils.probe_loading import (
     ProbeSentence,
     check_binning_config,
     is_admissible,
@@ -183,12 +182,6 @@ def extract_embeddings(
         vocab=vocab,
         tags=tuple(target_tags),
     )
-    max_words = max(len(sentence.forms) for sentence in sentences)
-    if max_words + 2 > MAX_LENGTH:
-        raise ValueError(
-            f"Longest admissible sentence has {max_words} words, more than "
-            f"the model's maximum length of {MAX_LENGTH} tokens allows"
-        )
     if verbose:
         tqdm.write(
             f"{len(sentences):_} of {len(all_sentences):_} sentences "
@@ -214,7 +207,8 @@ def extract_embeddings(
             dtype=np.float16,
             shape=(num_layers, len(targets), hidden_size),
         )
-        # Running sums over all in-vocabulary word tokens, for centering
+        # Running sums over all in-vocabulary word tokens, for centering and
+        # z-scoring
         layer_sum = torch.zeros(
             num_layers, hidden_size, dtype=torch.float64, device=device
         )

@@ -1,3 +1,4 @@
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,11 +16,15 @@ from scripts.corpus_creation.ctb_loading import (
     CTB_NEWS_GENRES,
     load_ctb_news_sentences,
 )
-from scripts.probing.ud_downloader import (
-    TREEBANKS,
-    UD_RELEASE,
-    download_ud_treebank,
-)
+from scripts.model_training.modernbert_training import MAX_LENGTH
+
+UD_RELEASE = "r2.18"
+
+TREEBANKS = {
+    "en": "UD_English-EWT",
+    "eu": "UD_Basque-BDT",
+}
+
 
 UD_SPLITS = ("train", "dev", "test")
 
@@ -58,6 +63,35 @@ class ProbeSentence:
     forms: list[str]
     # Gold tag of each input token (UPOS for UD, CTB POS tag for CTB)
     tags: list[str | None]
+
+
+def download_ud_treebank(
+    treebank: str,
+    destination: Path,
+    release: str,
+    verbose: bool,
+) -> None:
+    target = destination / treebank
+    if verbose:
+        tqdm.write(f"Downloading UD treebank {treebank} to {target}")
+    destination.mkdir(parents=True, exist_ok=True)
+    repo_url = f"https://github.com/UniversalDependencies/{treebank}.git"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "--branch",
+            release,
+            repo_url,
+            str(target),
+        ],
+        check=True,
+    )
+    if verbose:
+        tqdm.write(f"Finished downloading UD treebank {treebank} to {target}")
+    return
 
 
 def split_into_tokens(
@@ -201,7 +235,8 @@ def load_probe_sections(
     """
     if lang == "zh":
         return _load_ctb_sections(backend=backend, verbose=verbose)
-    return _load_ud_sections(lang=lang, backend=backend, verbose=verbose)
+    else:
+        return _load_ud_sections(lang=lang, backend=backend, verbose=verbose)
 
 
 def is_admissible(
@@ -211,7 +246,7 @@ def is_admissible(
     n_tokens = len(sentence.forms)
     n_unk = sum(form not in train_vocab for form in sentence.forms)
     return (
-        n_tokens >= MIN_SENTENCE_TOKENS
+        MIN_SENTENCE_TOKENS <= n_tokens <= MAX_LENGTH - 2
         and n_unk <= MAX_UNK_FRACTION * n_tokens
     )
 

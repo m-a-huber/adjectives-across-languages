@@ -27,7 +27,7 @@ NUM_EPOCHS: int = 15
 ROBUSTNESS_SEED: int = 42
 ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 
-ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "zh", "eu")
+ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "eu", "zh")
 
 ADMISSIBLE_YEARS: dict[str, tuple[str, ...]] = {
     "en": (

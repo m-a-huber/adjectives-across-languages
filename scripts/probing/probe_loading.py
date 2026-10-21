@@ -15,7 +15,7 @@ from scripts.corpus_creation.ctb_loading import (
     CTB_NEWS_GENRES,
     load_ctb_news_sentences,
 )
-from scripts.utils.ud_downloader import (
+from scripts.probing.ud_downloader import (
     TREEBANKS,
     UD_RELEASE,
     download_ud_treebank,

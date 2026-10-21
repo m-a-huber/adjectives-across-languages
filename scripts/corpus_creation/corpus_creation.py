@@ -18,7 +18,7 @@ from hanlp.pretrained.tok import CTB9_TOK_ELECTRA_SMALL
 from tqdm import tqdm
 
 from config import ADMISSIBLE_YEARS, CORPUS_OUT_DIR, TRAIN_DATA_DIR
-from scripts.utils.download_and_extraction import (
+from scripts.corpus_creation.download_and_extraction import (
     download_archive,
     extract_jsonl_from_tar_bz2,
 )

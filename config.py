@@ -27,6 +27,12 @@ NUM_EPOCHS: int = 15
 ROBUSTNESS_SEED: int = 42
 ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 
+# Stratified subsampling: tokens per class (identical for all classes, probe
+# sets and seeds), maximum occurrences per word type, subsamples per model
+SUBSAMPLE_SIZE: int = 300
+TYPE_CAP: int = 3
+NUM_SUBSAMPLES: int = 20
+
 ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "eu", "zh")
 
 ADMISSIBLE_YEARS: dict[str, tuple[str, ...]] = {

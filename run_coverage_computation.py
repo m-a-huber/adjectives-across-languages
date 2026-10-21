@@ -1,6 +1,6 @@
 import argparse
 
-from config import ADMISSIBLE_LANGS, CORPUS_SIZE
+from config import ADMISSIBLE_LANGS, CORPUS_SIZE, TYPE_CAP
 from scripts.corpus_creation.coverage_computation import compute_coverage
 
 
@@ -37,7 +37,7 @@ def parse_args():
     parser.add_argument(
         "--type-cap",
         type=int,
-        default=3,
+        default=TYPE_CAP,
         help="Maximum number of sampled occurrences per word type",
     )
     parser.add_argument(

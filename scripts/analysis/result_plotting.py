@@ -48,7 +48,12 @@ SURFACE = "#ffffff"
 BAND_OPACITY = 0.18
 FONT_FAMILY = "Arial, Helvetica, sans-serif"
 
-PAIR_COLORS = dict(zip(PAIRS, SERIES_COLORS))
+# NV (the noun-verb baseline) in black; the two adjective pairs in colour
+PAIR_COLORS = {
+    "AN": SERIES_COLORS[1],
+    "AV": SERIES_COLORS[2],
+    "NV": SERIES_COLORS[0],
+}
 PAIR_LABELS = {
     pair: f"{role_a} vs {role_b}" for pair, (role_a, role_b) in PAIRS.items()
 }

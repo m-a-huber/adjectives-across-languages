@@ -31,7 +31,7 @@ ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 # sets and seeds), maximum occurrences per word type, subsamples per model
 SUBSAMPLE_SIZE: int = 300
 TYPE_CAP: int = 3
-NUM_SUBSAMPLES: int = 20
+NUM_SUBSAMPLES: int = 50
 
 ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "eu", "zh")
 

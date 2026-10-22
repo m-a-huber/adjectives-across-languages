@@ -30,6 +30,8 @@ class SeparationMetric:
 
     # Identifier in output paths and tables
     name: str
+    # Short human-readable name, e.g. for axis titles
+    label: str
     description: str
     compute: Callable[[PairData, np.random.Generator], float]
     # Value expected for unseparated classes, if known (e.g. 0.5 for a

@@ -36,6 +36,7 @@ def compute(
 
 SMETRIC = SeparationMetric(
     name="energy",
+    label="Energy distance",
     description=(
         "Energy distance (unbiased U-statistic, chordal base distance); "
         "within-language comparisons only"

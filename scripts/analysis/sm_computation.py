@@ -78,7 +78,7 @@ def _class_pairs(
     return class_pairs
 
 
-def _preprocess(
+def preprocess(
     layer_embeddings: np.ndarray,
     mean: np.ndarray,
 ) -> np.ndarray:
@@ -186,7 +186,7 @@ def compute_separation_metric(
         unit=" layers",
         disable=not verbose,
     ):
-        x = _preprocess(
+        x = preprocess(
             layer_embeddings=np.asarray(embeddings[layer, needed]),
             mean=means[layer],
         )

@@ -60,6 +60,7 @@ def compute(
 
 SMETRIC = SeparationMetric(
     name="linsep",
+    label="Linear separability",
     description=(
         "Linear separability: held-out accuracy of L2 logistic regression "
         "on type-disjoint folds"

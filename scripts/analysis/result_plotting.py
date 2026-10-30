@@ -25,6 +25,11 @@ from scripts.analysis.subsampling import (
     get_subsample_path,
     load_subsamples,
 )
+from scripts.analysis.triangle_geometry import (
+    ENERGY_METRIC,
+    triangle_curves,
+    triangle_seed_level,
+)
 from scripts.probing.embedding_extraction import (
     CENTERING_FILE,
     EMBEDDINGS_FILE,
@@ -527,6 +532,185 @@ def plot_robustness(
     return fig
 
 
+def _add_band_line(
+    fig: go.Figure,
+    row: int,
+    col: int,
+    data: pl.DataFrame,
+    mean: str,
+    low: str,
+    high: str,
+    color: str,
+    name: str,
+    show_legend: bool,
+    hover: str,
+) -> None:
+    """Mean line with markers over layers, with a min-max band behind it."""
+    layers = data["layer"].to_list()
+    for bound, fill in ((high, None), (low, "tonexty")):
+        fig.add_trace(
+            go.Scatter(
+                x=layers,
+                y=data[bound].to_list(),
+                mode="lines",
+                line={"width": 0},
+                fill=fill,
+                fillcolor=_rgba(color, BAND_OPACITY),
+                hoverinfo="skip",
+                showlegend=False,
+                legendgroup=name,
+            ),
+            row=row,
+            col=col,
+        )
+    fig.add_trace(
+        go.Scatter(
+            x=layers,
+            y=data[mean].to_list(),
+            mode="lines+markers",
+            line={"color": color, "width": 2},
+            marker={
+                "size": 7,
+                "color": color,
+                "line": {"color": SURFACE, "width": 1.5},
+            },
+            name=name,
+            legendgroup=name,
+            showlegend=show_legend,
+            customdata=np.stack([data[low], data[high]], axis=1),
+            hovertemplate=hover,
+        ),
+        row=row,
+        col=col,
+    )
+
+
+def plot_triangle(
+    triangle_curve_values: pl.DataFrame,
+    curve_values: pl.DataFrame,
+    num_epochs: int,
+) -> go.Figure:
+    """Rows: position t of the adjective class on the noun-verb axis, its
+    distinctness h (distance from the axis, relative to the noun-verb
+    distance) and the raw energy distances they are computed from; columns:
+    probe sets.
+    """
+    probe_sets = [
+        p
+        for p in probe_set_order()
+        if p in set(triangle_curve_values["probe_set"])
+    ]
+    energy = curve_values.filter(pl.col("sm") == ENERGY_METRIC)
+    num_layers = triangle_curve_values["layer"].n_unique()
+    adj_color = ROLE_COLORS["ADJ"]
+    fig = make_subplots(
+        rows=3,
+        cols=len(probe_sets),
+        shared_yaxes="rows",
+        subplot_titles=probe_sets,
+        horizontal_spacing=0.025,
+        vertical_spacing=0.07,
+    )
+    for col, probe_set in enumerate(probe_sets, start=1):
+        d = triangle_curve_values.filter(
+            pl.col("probe_set") == probe_set
+        ).sort("layer")
+        for row, quantity, label in (
+            (1, "t", "position"),
+            (2, "h", "distinctness"),
+        ):
+            _add_band_line(
+                fig,
+                row=row,
+                col=col,
+                data=d,
+                mean=f"{quantity}_mean",
+                low=f"{quantity}_min",
+                high=f"{quantity}_max",
+                color=adj_color,
+                name=label,
+                show_legend=False,
+                hover=(
+                    f"<b>{probe_set}</b> · ADJ {label}<br>"
+                    "Layer %{x}: %{y:.3f}<br>"
+                    "Seed range %{customdata[0]:.3f}-%{customdata[1]:.3f}"
+                    "<extra></extra>"
+                ),
+            )
+        for pair in PAIRS:
+            e = energy.filter(
+                (pl.col("probe_set") == probe_set) & (pl.col("pair") == pair)
+            ).sort("layer")
+            _add_band_line(
+                fig,
+                row=3,
+                col=col,
+                data=e,
+                mean="mean",
+                low="min",
+                high="max",
+                color=PAIR_COLORS[pair],
+                name=PAIR_LABELS[pair],
+                show_legend=col == 1,
+                hover=(
+                    f"<b>{probe_set}</b> · {PAIR_LABELS[pair]}<br>"
+                    "Layer %{x}: %{y:.4f}<br>"
+                    "Seed range %{customdata[0]:.4f}-%{customdata[1]:.4f}"
+                    "<extra></extra>"
+                ),
+            )
+        # Reference lines: NOUN (0), midpoint, VERB (1); on the axis (0)
+        for y, dash in ((0.0, "solid"), (0.5, "dot"), (1.0, "solid")):
+            fig.add_hline(
+                y=y,
+                line={"color": CHANCE_COLOR, "width": 1, "dash": dash},
+                row=1,
+                col=col,
+            )
+        fig.add_hline(
+            y=0.0,
+            line={"color": CHANCE_COLOR, "width": 1},
+            row=2,
+            col=col,
+        )
+    # Name the ends of the noun-verb axis next to the last column
+    for y, text in ((0.0, "NOUN"), (1.0, "VERB")):
+        fig.add_annotation(
+            x=num_layers - 1,
+            y=y,
+            text=text,
+            showarrow=False,
+            xanchor="left",
+            xshift=10,
+            font={"color": TEXT_SECONDARY, "size": 12},
+            row=1,
+            col=len(probe_sets),
+        )
+    fig.update_yaxes(title_text="Position of ADJ on N-V axis", row=1, col=1)
+    fig.update_yaxes(title_text="Distinctness of ADJ", row=2, col=1)
+    fig.update_yaxes(title_text="Energy distance", row=3, col=1)
+    for col in range(1, len(probe_sets) + 1):
+        fig.update_xaxes(title_text="Layer", row=3, col=col)
+    fig.update_xaxes(
+        tickmode="array",
+        tickvals=list(range(num_layers)),
+        range=[-0.3, num_layers - 0.7],
+    )
+    fig.update_layout(
+        title={
+            "text": (
+                f"Adjectives relative to nouns and verbs (epoch "
+                f"{num_epochs}; from energy distances averaged over "
+                "subsamples; line: mean over seeds, band: min-max over "
+                "seeds)"
+            ),
+            "font": {"size": 15},
+        }
+    )
+    _style(fig, width=300 * len(probe_sets) + 140, height=3 * 300 + 170)
+    return fig
+
+
 def plot_point_clouds(
     lang: str,
     probe_set: str,
@@ -603,8 +787,9 @@ def plot_point_clouds(
             )
             for method in ("umap", "tsne")
         )
+        # Set n_jobs=-1 to avoid UMAP warning
         projections["UMAP"] = UMAP(
-            n_components=2, random_state=umap_state
+            n_components=2, random_state=umap_state, n_jobs=1
         ).fit_transform(x)
         projections["t-SNE"] = TSNE(
             n_components=2, random_state=tsne_state
@@ -707,6 +892,21 @@ def plot_results(
     stem = figure_dir / "sm_curves"
     if overwrite or not Path(f"{stem}.html").exists():
         _write(plot_sm_curves(curve_values, num_epochs), stem, verbose)
+    # Position and distinctness of the adjective class (energy-based)
+    if ENERGY_METRIC in set(seed_values["sm"]):
+        triangle_values = triangle_seed_level(seed_values)
+        triangle_curve_values = triangle_curves(
+            triangle_values, epoch=num_epochs
+        )
+        triangle_values.write_csv(figure_dir / "triangle_seed_level.csv")
+        triangle_curve_values.write_csv(figure_dir / "triangle_curves.csv")
+        stem = figure_dir / "triangle"
+        if overwrite or not Path(f"{stem}.html").exists():
+            _write(
+                plot_triangle(triangle_curve_values, curve_values, num_epochs),
+                stem,
+                verbose,
+            )
     robustness_epochs = [*ROBUSTNESS_EPOCHS, num_epochs]
     stem = figure_dir / f"robustness_seed_{ROBUSTNESS_SEED}"
     if overwrite or not Path(f"{stem}.html").exists():

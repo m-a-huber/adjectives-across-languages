@@ -5,6 +5,7 @@
 """
 
 from scripts.analysis.separation_metrics import (
+    dowker_rips_distance,
     energy_distance,
     knn_purity,
     linear_separability,
@@ -17,6 +18,7 @@ SEPARATION_METRICS: dict[str, SeparationMetric] = {  # ruff: ignore[non-empty-in
         linear_separability.SMETRIC,
         knn_purity.SMETRIC,
         energy_distance.SMETRIC,
+        dowker_rips_distance.SMETRIC,
     )
 }
 

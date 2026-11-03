@@ -35,12 +35,20 @@ ENERGY_METRIC = "energy"
 ID_COLUMNS = ["lang", "probe_set", "seed", "epoch", "layer"]
 
 
+def _id_columns(
+    x: str,
+) -> list[str]:
+    return [x if column == "layer" else column for column in ID_COLUMNS]
+
+
 def triangle_seed_level(
     seed_values: pl.DataFrame,
+    x: str = "layer",
 ) -> pl.DataFrame:
     """Position t and distinctness h of the adjective class per (probe set,
     seed, epoch, layer), from the subsample means of the energy distances in
-    `seed_values` (as produced by `result_plotting.seed_level`).
+    `seed_values` (as produced by `result_plotting.seed_level`). `x`: the
+    column the curves run over (layer or window size).
 
     Columns: the ids, the mean energy distances E_AN, E_AV, E_NV, `t`, `h2`
     (= h^2 / E_NV, can be slightly negative due to estimation noise) and `h`
@@ -53,7 +61,7 @@ def triangle_seed_level(
             "derived from the energy distance"
         )
     return (
-        energy.pivot(on="pair", index=ID_COLUMNS, values="value")
+        energy.pivot(on="pair", index=_id_columns(x), values="value")
         .rename({"AN": "E_AN", "AV": "E_AV", "NV": "E_NV"})
         .with_columns(
             t=(pl.col("E_AN") - pl.col("E_AV") + pl.col("E_NV"))
@@ -61,20 +69,21 @@ def triangle_seed_level(
         )
         .with_columns(h2=pl.col("E_AN") / pl.col("E_NV") - pl.col("t") ** 2)
         .with_columns(h=pl.col("h2").sign() * pl.col("h2").abs().sqrt())
-        .sort(ID_COLUMNS)
+        .sort(_id_columns(x))
     )
 
 
 def triangle_curves(
     triangle_values: pl.DataFrame,
     epoch: int,
+    x: str = "layer",
 ) -> pl.DataFrame:
     """Mean and range (min-max) over seeds of t and h per (probe set,
     layer) at `epoch`.
     """
     return (
         triangle_values.filter(pl.col("epoch") == epoch)
-        .group_by(["lang", "probe_set", "layer"])
+        .group_by(["lang", "probe_set", x])
         .agg(
             *(
                 expr
@@ -87,5 +96,5 @@ def triangle_curves(
             ),
             pl.col("seed").n_unique().alias("num_seeds"),
         )
-        .sort(["probe_set", "layer"])
+        .sort(["probe_set", x])
     )

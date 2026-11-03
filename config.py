@@ -4,12 +4,17 @@ TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
 EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
 # Training corpora, their tokenizers and coverage reports
 CORPUS_OUT_DIR: str = "outfiles_corpus"
-# Trained models
-MODEL_OUT_DIR: str = "outfiles_model"
-# Extracted embeddings, metadata and centering statistics of the probe data
-PROBING_OUT_DIR: str = "outfiles_probing"
-# Subsamples, separation metrics and figures
-ANALYSIS_OUT_DIR: str = "outfiles_analysis"
+# Trained ModernBERT models
+MODERNBERT_MODEL_OUT_DIR: str = "outfiles_model_modernbert"
+# Extracted ModernBERT embeddings, metadata and centering statistics of the
+# probe data
+MODERNBERT_PROBING_OUT_DIR: str = "outfiles_probing_modernbert"
+# Subsamples, separation metrics and figures of the ModernBERT analysis
+MODERNBERT_ANALYSIS_OUT_DIR: str = "outfiles_analysis_modernbert"
+# The same three for the word2vec comparison
+W2V_MODEL_OUT_DIR: str = "outfiles_model_word2vec"
+W2V_PROBING_OUT_DIR: str = "outfiles_probing_word2vec"
+W2V_ANALYSIS_OUT_DIR: str = "outfiles_analysis_word2vec"
 
 CORPUS_SIZE: int = 50_000_000
 
@@ -19,13 +24,23 @@ MIN_FREQ: int = 15
 # Master seeds, one per repetition (model training and analysis)
 SEEDS: tuple[int, ...] = (42, 69, 420, 1337, 80085)
 
-# Number of training epochs
-NUM_EPOCHS: int = 15
+# Number of ModernBERT training epochs
+MODERNBERT_NUM_EPOCHS: int = 15
 
-# Robustness check on training length: for this seed, the models after these
-# epochs are kept in addition to the final model
+# Robustness check on training length (ModernBERT and word2vec): for this
+# seed, the ModernBERT models after these epochs are kept in addition to the
+# final model
 ROBUSTNESS_SEED: int = 42
-ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
+MODERNBERT_ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
+
+# word2vec comparison: architectures and context-window sizes (one model per
+# combination and seed) and training epochs. The robustness check uses
+# ROBUSTNESS_SEED; unlike for ModernBERT, its shorter models are separate
+# runs (gensim's learning rate decays over the total number of epochs)
+W2V_ARCHITECTURES: tuple[str, ...] = ("sgns", "cbow")
+W2V_WINDOWS: tuple[int, ...] = (2, 4, 8, 16)
+W2V_NUM_EPOCHS: int = 15
+W2V_ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 
 # Stratified subsampling: tokens per class (identical for all classes, probe
 # sets and seeds), maximum occurrences per word type, subsamples per model

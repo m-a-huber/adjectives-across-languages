@@ -3,13 +3,17 @@ import argparse
 from config import (
     CORPUS_SIZE,
     MIN_FREQ,
-    NUM_EPOCHS,
+    MODERNBERT_NUM_EPOCHS,
     NUM_SUBSAMPLES,
     SEEDS,
     SUBSAMPLE_SIZE,
     TYPE_CAP,
+    W2V_ARCHITECTURES,
+    W2V_NUM_EPOCHS,
+    W2V_WINDOWS,
 )
-from scripts.analysis.result_plotting import plot_results
+from scripts.analysis.result_plotting import plot_results, plot_w2v_results
+from scripts.utils.model_setup import MODEL_FAMILIES
 
 
 def parse_args():
@@ -19,6 +23,24 @@ def parse_args():
             "the training-length robustness check and PCA/UMAP projections, "
             "and write the plotted values as CSV tables"
         )
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        choices=MODEL_FAMILIES,
+        default="modernbert",
+        help=(
+            "Model family; word2vec gets one figure set per architecture, "
+            "over window sizes"
+        ),
+    )
+    parser.add_argument(
+        "--arch",
+        type=str,
+        nargs="+",
+        choices=W2V_ARCHITECTURES,
+        default=list(W2V_ARCHITECTURES),
+        help="word2vec architectures to plot (word2vec only)",
     )
     parser.add_argument(
         "--corpus-size",
@@ -35,8 +57,11 @@ def parse_args():
     parser.add_argument(
         "--num-epochs",
         type=int,
-        default=NUM_EPOCHS,
-        help="Number of epochs the models were trained for",
+        default=None,
+        help=(
+            "Number of epochs the models were trained for (default: the model "
+            "family's configured number)"
+        ),
     )
     parser.add_argument(
         "--subsample-size",
@@ -74,7 +99,14 @@ def parse_args():
         type=int,
         nargs="+",
         default=[0, 4, 8],
-        help="Layers shown in the PCA/UMAP projections",
+        help="Layers shown in the PCA/UMAP projections (ModernBERT only)",
+    )
+    parser.add_argument(
+        "--visual-windows",
+        type=int,
+        nargs="+",
+        default=list(W2V_WINDOWS),
+        help="Window sizes shown in the PCA/UMAP projections (word2vec only)",
     )
     parser.add_argument(
         "--skip-point-clouds",
@@ -97,20 +129,32 @@ def parse_args():
 
 
 def main(args):
-    plot_results(
-        corpus_size=args.corpus_size,
-        min_freq=args.min_freq,
-        num_epochs=args.num_epochs,
-        subsample_size=args.subsample_size,
-        type_cap=args.type_cap,
-        num_subsamples=args.num_subsamples,
-        visual_seed=args.visual_seed,
-        visual_subsample=args.visual_subsample,
-        visual_layers=args.visual_layers,
-        skip_point_clouds=args.skip_point_clouds,
-        overwrite=args.overwrite,
-        verbose=args.verbose,
-    )
+    params = {
+        "corpus_size": args.corpus_size,
+        "min_freq": args.min_freq,
+        "subsample_size": args.subsample_size,
+        "type_cap": args.type_cap,
+        "num_subsamples": args.num_subsamples,
+        "visual_seed": args.visual_seed,
+        "visual_subsample": args.visual_subsample,
+        "skip_point_clouds": args.skip_point_clouds,
+        "overwrite": args.overwrite,
+        "verbose": args.verbose,
+    }
+    if args.model == "modernbert":
+        plot_results(
+            num_epochs=args.num_epochs or MODERNBERT_NUM_EPOCHS,
+            visual_layers=args.visual_layers,
+            **params,
+        )
+        return
+    for arch in args.arch:
+        plot_w2v_results(
+            num_epochs=args.num_epochs or W2V_NUM_EPOCHS,
+            arch=arch,
+            visual_windows=args.visual_windows,
+            **params,
+        )
 
 
 if __name__ == "__main__":

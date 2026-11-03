@@ -4,13 +4,14 @@ from config import (
     ADMISSIBLE_LANGS,
     CORPUS_SIZE,
     MIN_FREQ,
-    NUM_EPOCHS,
     NUM_SUBSAMPLES,
     SEEDS,
     SUBSAMPLE_SIZE,
     TYPE_CAP,
+    W2V_ARCHITECTURES,
 )
 from scripts.analysis.subsampling import make_subsamples
+from scripts.utils.model_setup import MODEL_FAMILIES, make_setup
 
 
 def parse_args():
@@ -19,6 +20,26 @@ def parse_args():
             "Draw the stratified, type-capped subsamples of one repetition "
             "(language and seed) from the extracted target metadata"
         )
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        choices=MODEL_FAMILIES,
+        default="modernbert",
+        help="Model family",
+    )
+    parser.add_argument(
+        "--arch",
+        type=str,
+        choices=W2V_ARCHITECTURES,
+        default=None,
+        help="word2vec architecture (word2vec only)",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        default=None,
+        help="word2vec context-window size (word2vec only)",
     )
     parser.add_argument(
         "--lang",
@@ -49,8 +70,11 @@ def parse_args():
     parser.add_argument(
         "--num-epochs",
         type=int,
-        default=NUM_EPOCHS,
-        help="Number of epochs the models were trained for",
+        default=None,
+        help=(
+            "Number of epochs the models were trained for (default: "
+            "the model family's configured number)"
+        ),
     )
     parser.add_argument(
         "--subsample-size",
@@ -86,15 +110,21 @@ def parse_args():
 
 
 def main(args):
-    make_subsamples(
-        lang=args.lang,
+    setup = make_setup(
+        family=args.model,
         corpus_size=args.corpus_size,
         min_freq=args.min_freq,
         num_epochs=args.num_epochs,
-        seed=args.seed,
         subsample_size=args.subsample_size,
         type_cap=args.type_cap,
         num_subsamples=args.num_subsamples,
+        arch=args.arch,
+        window=args.window,
+    )
+    make_subsamples(
+        setup=setup,
+        lang=args.lang,
+        seed=args.seed,
         overwrite=args.overwrite,
         verbose=args.verbose,
     )

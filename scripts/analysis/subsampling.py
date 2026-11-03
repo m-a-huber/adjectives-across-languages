@@ -1,23 +1,25 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
 from tqdm import tqdm
 
 from config import (
-    ANALYSIS_OUT_DIR,
     BALANCED_BINS,
+    MODERNBERT_ANALYSIS_OUT_DIR,
     PROBE_SETS,
     TRACKED_CLASSES,
+    W2V_ANALYSIS_OUT_DIR,
 )
-from scripts.probing.embedding_extraction import (
-    METADATA_FILE,
-    get_embedding_dir,
-)
+from scripts.probing.embedding_extraction import METADATA_FILE
 from scripts.utils.probe_loading import check_binning_config
 from scripts.utils.seeding import keyed_rng
+
+if TYPE_CHECKING:
+    from scripts.utils.model_setup import ModelSetup
 
 # Key under which the subsampling parameters are stored in the output file
 INFO_KEY = "info"
@@ -36,9 +38,28 @@ def get_analysis_dir(
     subsamples (the subsamples themselves and the separation metrics).
     """
     return Path(
-        f"{ANALYSIS_OUT_DIR}/{lang}/analysis_{lang}_{corpus_size:_}_min_freq_"
-        f"{min_freq}_epochs_{num_epochs}_N_{subsample_size}_cap_{type_cap}_"
-        f"R_{num_subsamples}"
+        f"{MODERNBERT_ANALYSIS_OUT_DIR}/{lang}/analysis_{lang}_"
+        f"{corpus_size:_}_min_freq_{min_freq}_epochs_{num_epochs}_N_"
+        f"{subsample_size}_cap_{type_cap}_R_{num_subsamples}"
+    )
+
+
+def get_w2v_analysis_dir(
+    lang: str,
+    corpus_size: int,
+    min_freq: int,
+    arch: str,
+    window: int,
+    num_epochs: int,
+    subsample_size: int,
+    type_cap: int,
+    num_subsamples: int,
+) -> Path:
+    """Like `get_analysis_dir`, for one word2vec architecture and window."""
+    return Path(
+        f"{W2V_ANALYSIS_OUT_DIR}/{lang}/analysis_{lang}_{corpus_size:_}_"
+        f"min_freq_{min_freq}_{arch}_w{window}_epochs_{num_epochs}_N_"
+        f"{subsample_size}_cap_{type_cap}_R_{num_subsamples}"
     )
 
 
@@ -175,27 +196,14 @@ def load_subsamples(
 
 
 def make_subsamples(
+    setup: "ModelSetup",
     lang: str,
-    corpus_size: int,
-    min_freq: int,
-    num_epochs: int,
     seed: int,
-    subsample_size: int,
-    type_cap: int,
-    num_subsamples: int,
     overwrite: bool,
     verbose: bool,
 ) -> None:
     check_binning_config(lang)
-    analysis_dir = get_analysis_dir(
-        lang=lang,
-        corpus_size=corpus_size,
-        min_freq=min_freq,
-        num_epochs=num_epochs,
-        subsample_size=subsample_size,
-        type_cap=type_cap,
-        num_subsamples=num_subsamples,
-    )
+    analysis_dir = setup.analysis_dir(lang)
     out_path = get_subsample_path(analysis_dir=analysis_dir, seed=seed)
     if out_path.exists() and not overwrite:
         if verbose:
@@ -205,14 +213,7 @@ def make_subsamples(
     # same for all models of a language (same tokenizer and probe data), which
     # the separation-metric computation checks via the fingerprint
     metadata_path = (
-        get_embedding_dir(
-            lang=lang,
-            corpus_size=corpus_size,
-            min_freq=min_freq,
-            num_epochs=num_epochs,
-            seed=seed,
-            epoch=num_epochs,
-        )
+        setup.embedding_dir(lang=lang, seed=seed, epoch=setup.num_epochs)
         / METADATA_FILE
     )
     if not metadata_path.exists():
@@ -225,16 +226,16 @@ def make_subsamples(
         lang=lang,
         metadata=metadata,
         seed=seed,
-        subsample_size=subsample_size,
-        type_cap=type_cap,
-        num_subsamples=num_subsamples,
+        subsample_size=setup.subsample_size,
+        type_cap=setup.type_cap,
+        num_subsamples=setup.num_subsamples,
     )
     info = {
         "language": lang,
         "seed": seed,
-        "subsample_size": subsample_size,
-        "type_cap": type_cap,
-        "num_subsamples": num_subsamples,
+        "subsample_size": setup.subsample_size,
+        "type_cap": setup.type_cap,
+        "num_subsamples": setup.num_subsamples,
         "classes": {
             name: list(BALANCED_BINS[lang].get(name, (name,)))
             for name in subsamples
@@ -253,6 +254,7 @@ def make_subsamples(
         raise
     if verbose:
         tqdm.write(
-            f"Saved {num_subsamples} subsamples of {subsample_size} tokens "
+            f"Saved {setup.num_subsamples} subsamples of "
+            f"{setup.subsample_size} tokens "
             f"for {', '.join(subsamples)} to {out_path}"
         )

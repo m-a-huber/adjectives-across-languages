@@ -7,7 +7,7 @@ from config import (  # ruff:ignore[module-import-not-at-top-of-file]
     ADMISSIBLE_LANGS,
     CORPUS_SIZE,
     MIN_FREQ,
-    NUM_EPOCHS,
+    MODERNBERT_NUM_EPOCHS,
     SEEDS,
 )
 from scripts.model_training.modernbert_training import (  # ruff:ignore[module-import-not-at-top-of-file]
@@ -49,7 +49,7 @@ def parse_args():
     parser.add_argument(
         "--num-epochs",
         type=int,
-        default=NUM_EPOCHS,
+        default=MODERNBERT_NUM_EPOCHS,
         help=(
             "Number of training epochs (part of the model directory name, so "
             "short test runs never collide with the real models)"

@@ -4,14 +4,15 @@ from config import (
     ADMISSIBLE_LANGS,
     CORPUS_SIZE,
     MIN_FREQ,
-    NUM_EPOCHS,
     NUM_SUBSAMPLES,
     SEEDS,
     SUBSAMPLE_SIZE,
     TYPE_CAP,
+    W2V_ARCHITECTURES,
 )
 from scripts.analysis.separation_metrics import SEPARATION_METRICS
 from scripts.analysis.sm_computation import compute_separation_metric
+from scripts.utils.model_setup import MODEL_FAMILIES, make_setup
 
 
 def parse_args():
@@ -20,6 +21,26 @@ def parse_args():
             "Compute one separation metric for all probe sets, class pairs, "
             "layers and subsamples of one model"
         )
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        choices=MODEL_FAMILIES,
+        default="modernbert",
+        help="Model family",
+    )
+    parser.add_argument(
+        "--arch",
+        type=str,
+        choices=W2V_ARCHITECTURES,
+        default=None,
+        help="word2vec architecture (word2vec only)",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        default=None,
+        help="word2vec context-window size (word2vec only)",
     )
     parser.add_argument(
         "--metric",
@@ -69,8 +90,11 @@ def parse_args():
     parser.add_argument(
         "--num-epochs",
         type=int,
-        default=NUM_EPOCHS,
-        help="Number of epochs the model was trained for",
+        default=None,
+        help=(
+            "Number of epochs the model was trained for (default: "
+            "the model family's configured number)"
+        ),
     )
     parser.add_argument(
         "--subsample-size",
@@ -115,17 +139,23 @@ def parse_args():
 
 
 def main(args):
-    compute_separation_metric(
-        metric_name=args.metric,
-        lang=args.lang,
+    setup = make_setup(
+        family=args.model,
         corpus_size=args.corpus_size,
         min_freq=args.min_freq,
         num_epochs=args.num_epochs,
-        seed=args.seed,
-        epoch=args.epoch,
         subsample_size=args.subsample_size,
         type_cap=args.type_cap,
         num_subsamples=args.num_subsamples,
+        arch=args.arch,
+        window=args.window,
+    )
+    compute_separation_metric(
+        metric_name=args.metric,
+        setup=setup,
+        lang=args.lang,
+        seed=args.seed,
+        epoch=args.epoch,
         n_jobs=args.n_jobs,
         overwrite=args.overwrite,
         verbose=args.verbose,

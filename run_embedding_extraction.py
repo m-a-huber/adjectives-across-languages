@@ -7,7 +7,7 @@ from config import (  # ruff:ignore[module-import-not-at-top-of-file]
     ADMISSIBLE_LANGS,
     CORPUS_SIZE,
     MIN_FREQ,
-    NUM_EPOCHS,
+    MODERNBERT_NUM_EPOCHS,
     SEEDS,
 )
 from scripts.probing.embedding_extraction import (  # ruff:ignore[module-import-not-at-top-of-file]
@@ -51,7 +51,7 @@ def parse_args():
     parser.add_argument(
         "--num-epochs",
         type=int,
-        default=NUM_EPOCHS,
+        default=MODERNBERT_NUM_EPOCHS,
         help="Number of epochs the model was trained for",
     )
     parser.add_argument(

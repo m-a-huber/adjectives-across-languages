@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -11,17 +12,17 @@ from umap import UMAP
 
 from config import (
     ADMISSIBLE_LANGS,
-    ANALYSIS_OUT_DIR,
     BALANCED_BINS,
+    MODERNBERT_ANALYSIS_OUT_DIR,
     PROBE_SETS,
-    ROBUSTNESS_EPOCHS,
     ROBUSTNESS_SEED,
     TRACKED_CLASSES,
+    W2V_ANALYSIS_OUT_DIR,
+    W2V_WINDOWS,
 )
 from scripts.analysis.separation_metrics import SEPARATION_METRICS
 from scripts.analysis.sm_computation import PAIRS, preprocess
 from scripts.analysis.subsampling import (
-    get_analysis_dir,
     get_subsample_path,
     load_subsamples,
 )
@@ -34,8 +35,8 @@ from scripts.probing.embedding_extraction import (
     CENTERING_FILE,
     EMBEDDINGS_FILE,
     METADATA_FILE,
-    get_embedding_dir,
 )
+from scripts.utils.model_setup import ModelSetup, make_setup
 from scripts.utils.plotting import cs_wong
 from scripts.utils.seeding import keyed_rng
 
@@ -79,6 +80,58 @@ PROJECTIONS = ("PCA", "UMAP", "t-SNE")
 # Buffer around fixed y-ranges, as a fraction of the range
 Y_RANGE_BUFFER = 0.03
 
+W2V_ARCH_LABELS = {"sgns": "SGNS", "cbow": "CBOW"}
+
+
+@dataclass(frozen=True)
+class XAxis:
+    """What the curves run over: the layers of the ModernBERT models, or the
+    window sizes of the word2vec models of one architecture. Values are
+    plotted at the evenly spaced positions 0, 1, ...
+    """
+
+    # Column of the results holding the x value
+    column: str
+    # Axis title, also used in hover labels and panel titles
+    title: str
+    values: tuple[int, ...]
+    # Whether ticks are labelled with the values (otherwise the positions,
+    # which for layers are the values)
+    labelled: bool = False
+
+    def positions(
+        self,
+        xs: list[int],
+    ) -> list[int]:
+        return [self.values.index(x) for x in xs]
+
+    def hover(self) -> str:
+        """Hover-label part for the x value of a point."""
+        placeholder = "%{text}" if self.labelled else "%{x}"
+        return f"{self.title} {placeholder}"
+
+    def text(
+        self,
+        xs: list[int],
+    ) -> list[str] | None:
+        return [str(x) for x in xs] if self.labelled else None
+
+
+def layer_axis(
+    num_layers: int,
+) -> XAxis:
+    return XAxis(
+        column="layer", title="Layer", values=tuple(range(num_layers))
+    )
+
+
+WINDOW_AXIS = XAxis(
+    column="window",
+    title="Window size",
+    values=W2V_WINDOWS,
+    labelled=True,
+)
+
 
 def get_figure_dir(
     corpus_size: int,
@@ -89,9 +142,26 @@ def get_figure_dir(
     num_subsamples: int,
 ) -> Path:
     return Path(
-        f"{ANALYSIS_OUT_DIR}/figures/figures_{corpus_size:_}_min_freq_"
-        f"{min_freq}_epochs_{num_epochs}_N_{subsample_size}_cap_{type_cap}_"
-        f"R_{num_subsamples}"
+        f"{MODERNBERT_ANALYSIS_OUT_DIR}/figures/figures_{corpus_size:_}_"
+        f"min_freq_{min_freq}_epochs_{num_epochs}_N_{subsample_size}_cap_"
+        f"{type_cap}_R_{num_subsamples}"
+    )
+
+
+def get_w2v_figure_dir(
+    corpus_size: int,
+    min_freq: int,
+    arch: str,
+    num_epochs: int,
+    subsample_size: int,
+    type_cap: int,
+    num_subsamples: int,
+) -> Path:
+    """Figures of all window sizes of one word2vec architecture."""
+    return Path(
+        f"{W2V_ANALYSIS_OUT_DIR}/figures/figures_{corpus_size:_}_min_freq_"
+        f"{min_freq}_{arch}_epochs_{num_epochs}_N_{subsample_size}_cap_"
+        f"{type_cap}_R_{num_subsamples}"
     )
 
 
@@ -111,24 +181,54 @@ def _language_of(
     )
 
 
-def load_results(
-    analysis_params: dict,
+def _read_results(
+    setup: ModelSetup,
     verbose: bool,
-) -> pl.DataFrame:
-    """All separation-metric values of all languages and metrics found on
-    disk, in the long format written by the metric runner.
-    """
+) -> list[pl.DataFrame]:
     frames = []
     for lang in ADMISSIBLE_LANGS:
-        sm_dir = (
-            get_analysis_dir(lang=lang, **analysis_params)
-            / "separation_metrics"
-        )
+        sm_dir = setup.analysis_dir(lang) / "separation_metrics"
         paths = sorted(sm_dir.glob("*/*.parquet"))
         paths = [p for p in paths if ".tmp" not in p.name]
         if verbose:
             tqdm.write(f"{lang}: {len(paths)} result files in {sm_dir}")
         frames.extend(pl.read_parquet(p) for p in paths)
+    return frames
+
+
+def load_results(
+    setup: ModelSetup,
+    verbose: bool,
+) -> pl.DataFrame:
+    """All separation-metric values of all languages and metrics found on
+    disk, in the long format written by the metric runner.
+    """
+    frames = _read_results(setup=setup, verbose=verbose)
+    if not frames:
+        raise FileNotFoundError(
+            "No separation-metric results found; run the metrics first"
+        )
+    return pl.concat(frames)
+
+
+def load_w2v_results(
+    setups: dict[int, ModelSetup],
+    verbose: bool,
+) -> pl.DataFrame:
+    """Like `load_results`, for the word2vec models of one architecture
+    (`setups` by window size): the single layer is replaced by a `window`
+    column.
+    """
+    frames = []
+    for window, setup in setups.items():
+        for frame in _read_results(setup=setup, verbose=verbose):
+            if (frame["layer"] != 0).any():
+                raise ValueError("word2vec results must have a single layer")
+            frames.append(
+                frame.drop("layer").with_columns(
+                    window=pl.lit(window, dtype=pl.Int64)
+                )
+            )
     if not frames:
         raise FileNotFoundError(
             "No separation-metric results found; run the metrics first"
@@ -138,40 +238,43 @@ def load_results(
 
 def seed_level(
     results: pl.DataFrame,
+    x: str = "layer",
 ) -> pl.DataFrame:
     """Mean over the subsamples of each (probe set, seed, epoch, layer, pair,
-    metric): the seed-level values, the only independent replications.
+    metric): the seed-level values, the only independent replications. `x`:
+    the column the curves run over (layer or window size).
     """
     return (
         results.group_by(
-            ["lang", "probe_set", "seed", "epoch", "layer", "pair", "sm"]
+            ["lang", "probe_set", "seed", "epoch", x, "pair", "sm"]
         )
         .agg(
             pl.col("value").mean().alias("value"),
             pl.col("value").std().alias("subsample_sd"),
             pl.len().alias("num_subsamples"),
         )
-        .sort(["sm", "probe_set", "pair", "epoch", "seed", "layer"])
+        .sort(["sm", "probe_set", "pair", "epoch", "seed", x])
     )
 
 
 def curves(
     seed_values: pl.DataFrame,
     epoch: int,
+    x: str = "layer",
 ) -> pl.DataFrame:
     """Mean and range (min-max) of the seed-level values per (probe set,
     layer, pair, metric) at `epoch`.
     """
     return (
         seed_values.filter(pl.col("epoch") == epoch)
-        .group_by(["lang", "probe_set", "layer", "pair", "sm"])
+        .group_by(["lang", "probe_set", x, "pair", "sm"])
         .agg(
             pl.col("value").mean().alias("mean"),
             pl.col("value").min().alias("min"),
             pl.col("value").max().alias("max"),
             pl.col("seed").n_unique().alias("num_seeds"),
         )
-        .sort(["sm", "probe_set", "pair", "layer"])
+        .sort(["sm", "probe_set", "pair", x])
     )
 
 
@@ -283,23 +386,33 @@ def _add_chance_lines(
             )
 
 
+def _set_x_ticks(
+    fig: go.Figure,
+    axis: XAxis,
+) -> None:
+    num_values = len(axis.values)
+    fig.update_xaxes(
+        tickmode="array",
+        tickvals=list(range(num_values)),
+        range=[-0.3, num_values - 0.7],
+    )
+    if axis.labelled:
+        fig.update_xaxes(ticktext=[str(value) for value in axis.values])
+
+
 def _label_axes(
     fig: go.Figure,
     metrics: list[str],
     num_cols: int,
-    num_layers: int,
+    axis: XAxis,
 ) -> None:
     for row, metric in enumerate(metrics, start=1):
         fig.update_yaxes(
             title_text=SEPARATION_METRICS[metric].label, row=row, col=1
         )
     for col in range(1, num_cols + 1):
-        fig.update_xaxes(title_text="Layer", row=len(metrics), col=col)
-    fig.update_xaxes(
-        tickmode="array",
-        tickvals=list(range(num_layers)),
-        range=[-0.3, num_layers - 0.7],
-    )
+        fig.update_xaxes(title_text=axis.title, row=len(metrics), col=col)
+    _set_x_ticks(fig, axis)
 
 
 def _set_bounded_ranges(
@@ -331,15 +444,17 @@ def _set_bounded_ranges(
 def plot_sm_curves(
     curve_values: pl.DataFrame,
     num_epochs: int,
+    axis: XAxis,
+    title_prefix: str = "",
 ) -> go.Figure:
     """One row per metric, one column per probe set: per class pair, the
-    mean of the seed-level values over layers, with their range as a band.
+    mean of the seed-level values over layers (or window sizes), with their
+    range as a band.
     """
     metrics = [m for m in SEPARATION_METRICS if m in set(curve_values["sm"])]
     probe_sets = [
         p for p in probe_set_order() if p in set(curve_values["probe_set"])
     ]
-    num_layers = curve_values["layer"].n_unique()
     fig = make_subplots(
         rows=len(metrics),
         cols=len(probe_sets),
@@ -355,10 +470,11 @@ def plot_sm_curves(
                 (pl.col("sm") == metric) & (pl.col("probe_set") == probe_set)
             )
             for pair in PAIRS:
-                d = panel.filter(pl.col("pair") == pair).sort("layer")
+                d = panel.filter(pl.col("pair") == pair).sort(axis.column)
                 if d.is_empty():
                     continue
-                layers = d["layer"].to_list()
+                xs = d[axis.column].to_list()
+                layers = axis.positions(xs)
                 color = PAIR_COLORS[pair]
                 group = pair
                 # Band: upper bound, then lower bound filled up to it
@@ -404,12 +520,13 @@ def plot_sm_curves(
                         name=PAIR_LABELS[pair],
                         legendgroup=group,
                         showlegend=row == 1 and col == 1,
+                        text=axis.text(xs),
                         customdata=np.stack(
                             [d["min"], d["max"], d["num_seeds"]], axis=1
                         ),
                         hovertemplate=(
                             f"<b>{probe_set}</b> · {PAIR_LABELS[pair]}<br>"
-                            "Layer %{x}: %{y:.3f}<br>"
+                            f"{axis.hover()}: %{{y:.3f}}<br>"
                             "Seed range %{customdata[0]:.3f}-"
                             "%{customdata[1]:.3f} "
                             "(%{customdata[2]} seeds)<extra></extra>"
@@ -442,12 +559,13 @@ def plot_sm_curves(
                 col=len(probe_sets),
             )
     _add_chance_lines(fig, metrics, len(probe_sets))
-    _label_axes(fig, metrics, len(probe_sets), num_layers)
+    _label_axes(fig, metrics, len(probe_sets), axis)
     _set_bounded_ranges(fig, metrics, len(probe_sets), curve_values)
     fig.update_layout(
         title={
             "text": (
-                f"Separation of word classes by layer (epoch {num_epochs}; "
+                f"{title_prefix}Separation of word classes by "
+                f"{axis.title.lower()} (epoch {num_epochs}; "
                 "line: mean over seeds, band: min-max over seeds; "
                 "dashed: chance)"
             ),
@@ -464,6 +582,8 @@ def plot_robustness(
     seed_values: pl.DataFrame,
     seed: int,
     epochs: list[int],
+    axis: XAxis,
+    title_prefix: str = "",
 ) -> go.Figure:
     """Like the main curves, for one seed at several training lengths (mean
     over subsamples): line style encodes the epoch, colour the class pair.
@@ -473,7 +593,6 @@ def plot_robustness(
     )
     metrics = [m for m in SEPARATION_METRICS if m in set(data["sm"])]
     probe_sets = [p for p in probe_set_order() if p in set(data["probe_set"])]
-    num_layers = data["layer"].n_unique()
     dashes = dict(zip(sorted(epochs), EPOCH_DASHES[-len(epochs) :]))
     fig = make_subplots(
         rows=len(metrics),
@@ -492,12 +611,13 @@ def plot_robustness(
                 for epoch in sorted(epochs):
                     d = panel.filter(
                         (pl.col("pair") == pair) & (pl.col("epoch") == epoch)
-                    ).sort("layer")
+                    ).sort(axis.column)
                     if d.is_empty():
                         continue
+                    xs = d[axis.column].to_list()
                     fig.add_trace(
                         go.Scatter(
-                            x=d["layer"].to_list(),
+                            x=axis.positions(xs),
                             y=d["value"].to_list(),
                             mode="lines",
                             line={
@@ -507,10 +627,11 @@ def plot_robustness(
                             },
                             name=f"{PAIR_LABELS[pair]}, epoch {epoch}",
                             showlegend=False,
+                            text=axis.text(xs),
                             hovertemplate=(
                                 f"<b>{probe_set}</b> · {PAIR_LABELS[pair]}, "
                                 f"epoch {epoch}<br>"
-                                "Layer %{x}: %{y:.3f}<extra></extra>"
+                                f"{axis.hover()}: %{{y:.3f}}<extra></extra>"
                             ),
                         ),
                         row=row,
@@ -546,11 +667,12 @@ def plot_robustness(
             col=1,
         )
     _add_chance_lines(fig, metrics, len(probe_sets))
-    _label_axes(fig, metrics, len(probe_sets), num_layers)
+    _label_axes(fig, metrics, len(probe_sets), axis)
     fig.update_layout(
         title={
             "text": (
-                f"Robustness to training length (seed {seed}; mean over "
+                f"{title_prefix}Robustness to training length (seed {seed}; "
+                "mean over "
                 "subsamples; dashed grey: chance)"
             ),
             "font": {"size": 15},
@@ -566,6 +688,7 @@ def _add_band_line(
     fig: go.Figure,
     row: int,
     col: int,
+    axis: XAxis,
     data: pl.DataFrame,
     mean: str,
     low: str,
@@ -575,8 +698,11 @@ def _add_band_line(
     show_legend: bool,
     hover: str,
 ) -> None:
-    """Mean line with markers over layers, with a min-max band behind it."""
-    layers = data["layer"].to_list()
+    """Mean line with markers over layers (or window sizes), with a min-max
+    band behind it.
+    """
+    xs = data[axis.column].to_list()
+    layers = axis.positions(xs)
     for bound, fill in ((high, None), (low, "tonexty")):
         fig.add_trace(
             go.Scatter(
@@ -607,6 +733,7 @@ def _add_band_line(
             name=name,
             legendgroup=name,
             showlegend=show_legend,
+            text=axis.text(xs),
             customdata=np.stack([data[low], data[high]], axis=1),
             hovertemplate=hover,
         ),
@@ -618,6 +745,8 @@ def _add_band_line(
 def plot_triangle(
     triangle_curve_values: pl.DataFrame,
     num_epochs: int,
+    axis: XAxis,
+    title_prefix: str = "",
 ) -> go.Figure:
     """Rows: position t of the adjective class on the noun-verb axis and
     its distinctness h (distance from the axis, relative to the noun-verb
@@ -629,7 +758,6 @@ def plot_triangle(
         for p in probe_set_order()
         if p in set(triangle_curve_values["probe_set"])
     ]
-    num_layers = triangle_curve_values["layer"].n_unique()
     adj_color = ROLE_COLORS["ADJ"]
     fig = make_subplots(
         rows=2,
@@ -642,7 +770,7 @@ def plot_triangle(
     for col, probe_set in enumerate(probe_sets, start=1):
         d = triangle_curve_values.filter(
             pl.col("probe_set") == probe_set
-        ).sort("layer")
+        ).sort(axis.column)
         for row, quantity, label in (
             (1, "t", "position"),
             (2, "h", "distinctness"),
@@ -651,6 +779,7 @@ def plot_triangle(
                 fig,
                 row=row,
                 col=col,
+                axis=axis,
                 data=d,
                 mean=f"{quantity}_mean",
                 low=f"{quantity}_min",
@@ -660,7 +789,7 @@ def plot_triangle(
                 show_legend=False,
                 hover=(
                     f"<b>{probe_set}</b> · ADJ {label}<br>"
-                    "Layer %{x}: %{y:.3f}<br>"
+                    f"{axis.hover()}: %{{y:.3f}}<br>"
                     "Seed range %{customdata[0]:.3f}-%{customdata[1]:.3f}"
                     "<extra></extra>"
                 ),
@@ -682,7 +811,7 @@ def plot_triangle(
     # Name the ends of the noun-verb axis next to the last column
     for y, text in ((0.0, "NOUN"), (1.0, "VERB")):
         fig.add_annotation(
-            x=num_layers - 1,
+            x=len(axis.values) - 1,
             y=y,
             text=text,
             showarrow=False,
@@ -695,16 +824,12 @@ def plot_triangle(
     fig.update_yaxes(title_text="Position of ADJ on N-V axis", row=1, col=1)
     fig.update_yaxes(title_text="Distinctness of ADJ", row=2, col=1)
     for col in range(1, len(probe_sets) + 1):
-        fig.update_xaxes(title_text="Layer", row=2, col=col)
-    fig.update_xaxes(
-        tickmode="array",
-        tickvals=list(range(num_layers)),
-        range=[-0.3, num_layers - 0.7],
-    )
+        fig.update_xaxes(title_text=axis.title, row=2, col=col)
+    _set_x_ticks(fig, axis)
     fig.update_layout(
         title={
             "text": (
-                f"Adjectives relative to nouns and verbs (epoch "
+                f"{title_prefix}Adjectives relative to nouns and verbs (epoch "
                 f"{num_epochs}; from energy distances averaged over "
                 "subsamples; line: mean over seeds, band: min-max over "
                 "seeds)"
@@ -723,31 +848,29 @@ def plot_point_clouds(
     probe_set: str,
     seed: int,
     subsample: int,
-    layers: list[int],
-    analysis_params: dict,
+    panels: list[tuple[int, ModelSetup, int]],
+    axis: XAxis,
+    title_prefix: str = "",
 ) -> go.Figure:
     """PCA, UMAP and t-SNE projections of one subsample's tokens (all three
-    classes of the probe set), one row per layer. Qualitative only.
+    classes of the probe set), one row per (x value, setup, layer) in
+    `panels`:
+    the layers of one model, or the single layer of the word2vec models of
+    several window sizes. Qualitative only.
     """
-    num_epochs = analysis_params["num_epochs"]
+    first_setup = panels[0][1]
     subsamples, _ = load_subsamples(
         get_subsample_path(
-            analysis_dir=get_analysis_dir(lang=lang, **analysis_params),
-            seed=seed,
+            analysis_dir=first_setup.analysis_dir(lang), seed=seed
         )
     )
-    embedding_dir = get_embedding_dir(
-        lang=lang,
-        corpus_size=analysis_params["corpus_size"],
-        min_freq=analysis_params["min_freq"],
-        num_epochs=num_epochs,
-        seed=seed,
-        epoch=num_epochs,
+    # The targets (and so the metadata) are the same for all setups
+    metadata = pl.read_parquet(
+        first_setup.embedding_dir(
+            lang=lang, seed=seed, epoch=first_setup.num_epochs
+        )
+        / METADATA_FILE
     )
-    metadata = pl.read_parquet(embedding_dir / METADATA_FILE)
-    embeddings = np.load(embedding_dir / EMBEDDINGS_FILE, mmap_mode="r")
-    with np.load(embedding_dir / CENTERING_FILE) as centering:
-        means = centering["mean"]
 
     roles = PROBE_SETS[lang][probe_set]
     role_rows = {
@@ -763,20 +886,26 @@ def plot_point_clouds(
     components = BALANCED_BINS[lang].get(roles["ADJ"], (roles["ADJ"],))
 
     titles = []
-    for layer in layers:
+    for x_value, _, _ in panels:
         titles += [
-            f"Layer {layer} · PCA",
-            f"Layer {layer} · UMAP",
-            f"Layer {layer} · t-SNE",
+            f"{axis.title} {x_value} · PCA",
+            f"{axis.title} {x_value} · UMAP",
+            f"{axis.title} {x_value} · t-SNE",
         ]
     fig = make_subplots(
-        rows=len(layers),
+        rows=len(panels),
         cols=len(PROJECTIONS),
         subplot_titles=titles,
         horizontal_spacing=0.06,
         vertical_spacing=0.06,
     )
-    for i, layer in enumerate(layers, start=1):
+    for i, (x_value, setup, layer) in enumerate(panels, start=1):
+        embedding_dir = setup.embedding_dir(
+            lang=lang, seed=seed, epoch=setup.num_epochs
+        )
+        embeddings = np.load(embedding_dir / EMBEDDINGS_FILE, mmap_mode="r")
+        with np.load(embedding_dir / CENTERING_FILE) as centering:
+            means = centering["mean"]
         x = preprocess(
             layer_embeddings=np.asarray(embeddings[layer, rows]),
             mean=means[layer],
@@ -784,12 +913,12 @@ def plot_point_clouds(
         pca = PCA(n_components=2)
         projections = {"PCA": pca.fit_transform(x)}
         variance = pca.explained_variance_ratio_
-        # One stream per method, probe set, subsample and layer; library
-        # defaults otherwise
+        # One stream per method, probe set, subsample and layer (or window
+        # size); library defaults otherwise
         umap_state, tsne_state = (
             int(
                 keyed_rng(
-                    seed, method, lang, probe_set, subsample, layer
+                    seed, method, lang, probe_set, subsample, x_value
                 ).integers(2**31 - 1)
             )
             for method in ("umap", "tsne")
@@ -802,7 +931,7 @@ def plot_point_clouds(
             n_components=2, random_state=tsne_state
         ).fit_transform(x)
         fig.layout.annotations[len(PROJECTIONS) * (i - 1)].text = (
-            f"Layer {layer} · PCA (PC1 {variance[0]:.0%}, "
+            f"{axis.title} {x_value} · PCA (PC1 {variance[0]:.0%}, "
             f"PC2 {variance[1]:.0%})"
         )
         for j, xy in enumerate(projections.values(), start=1):
@@ -852,45 +981,36 @@ def plot_point_clouds(
     fig.update_layout(
         title={
             "text": (
-                f"{probe_set}: seed {seed}, subsample {subsample} "
-                f"({len(role_rows['NOUN'])} tokens per class; qualitative)"
+                f"{title_prefix}{probe_set}: seed {seed}, subsample "
+                f"{subsample} ({len(role_rows['NOUN'])} tokens per class; "
+                "qualitative)"
             ),
             "font": {"size": 15},
         }
     )
-    _style(fig, width=1300, height=380 * len(layers) + 150)
+    _style(fig, width=1300, height=380 * len(panels) + 150)
     # Projection coordinates have no meaningful scale
     fig.update_xaxes(showticklabels=False, ticks="", showgrid=False)
     fig.update_yaxes(showticklabels=False, showgrid=False)
     return fig
 
 
-def plot_results(
-    corpus_size: int,
-    min_freq: int,
+def _plot_all(
+    results: pl.DataFrame,
+    axis: XAxis,
     num_epochs: int,
-    subsample_size: int,
-    type_cap: int,
-    num_subsamples: int,
+    robustness_epochs: tuple[int, ...],
+    figure_dir: Path,
+    title_prefix: str,
+    point_cloud_panels: list[tuple[int, ModelSetup, int]],
     visual_seed: int,
     visual_subsample: int,
-    visual_layers: list[int],
     skip_point_clouds: bool,
     overwrite: bool,
     verbose: bool,
 ) -> None:
-    analysis_params = {
-        "corpus_size": corpus_size,
-        "min_freq": min_freq,
-        "num_epochs": num_epochs,
-        "subsample_size": subsample_size,
-        "type_cap": type_cap,
-        "num_subsamples": num_subsamples,
-    }
-    figure_dir = get_figure_dir(**analysis_params)
-    results = load_results(analysis_params=analysis_params, verbose=verbose)
-    seed_values = seed_level(results)
-    curve_values = curves(seed_values, epoch=num_epochs)
+    seed_values = seed_level(results, x=axis.column)
+    curve_values = curves(seed_values, epoch=num_epochs, x=axis.column)
     figure_dir.mkdir(parents=True, exist_ok=True)
     # Table views of the plotted values
     seed_values.write_csv(figure_dir / "sm_seed_level.csv")
@@ -898,27 +1018,38 @@ def plot_results(
 
     stem = figure_dir / "sm_curves"
     if overwrite or not Path(f"{stem}.html").exists():
-        _write(plot_sm_curves(curve_values, num_epochs), stem, verbose)
+        _write(
+            plot_sm_curves(curve_values, num_epochs, axis, title_prefix),
+            stem,
+            verbose,
+        )
     # Position and distinctness of the adjective class (energy-based)
     if ENERGY_METRIC in set(seed_values["sm"]):
-        triangle_values = triangle_seed_level(seed_values)
+        triangle_values = triangle_seed_level(seed_values, x=axis.column)
         triangle_curve_values = triangle_curves(
-            triangle_values, epoch=num_epochs
+            triangle_values, epoch=num_epochs, x=axis.column
         )
         triangle_values.write_csv(figure_dir / "triangle_seed_level.csv")
         triangle_curve_values.write_csv(figure_dir / "triangle_curves.csv")
         stem = figure_dir / "triangle"
         if overwrite or not Path(f"{stem}.html").exists():
             _write(
-                plot_triangle(triangle_curve_values, num_epochs),
+                plot_triangle(
+                    triangle_curve_values, num_epochs, axis, title_prefix
+                ),
                 stem,
                 verbose,
             )
-    robustness_epochs = [*ROBUSTNESS_EPOCHS, num_epochs]
     stem = figure_dir / f"robustness_seed_{ROBUSTNESS_SEED}"
     if overwrite or not Path(f"{stem}.html").exists():
         _write(
-            plot_robustness(seed_values, ROBUSTNESS_SEED, robustness_epochs),
+            plot_robustness(
+                seed_values,
+                ROBUSTNESS_SEED,
+                [*robustness_epochs, num_epochs],
+                axis,
+                title_prefix,
+            ),
             stem,
             verbose,
         )
@@ -939,7 +1070,115 @@ def plot_results(
             probe_set=probe_set,
             seed=visual_seed,
             subsample=visual_subsample,
-            layers=visual_layers,
-            analysis_params=analysis_params,
+            panels=point_cloud_panels,
+            axis=axis,
+            title_prefix=title_prefix,
         )
         _write(fig, stem, verbose)
+
+
+def plot_results(
+    corpus_size: int,
+    min_freq: int,
+    num_epochs: int,
+    subsample_size: int,
+    type_cap: int,
+    num_subsamples: int,
+    visual_seed: int,
+    visual_subsample: int,
+    visual_layers: list[int],
+    skip_point_clouds: bool,
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    """Figures and tables of the ModernBERT models, over layers."""
+    analysis_params = {
+        "corpus_size": corpus_size,
+        "min_freq": min_freq,
+        "num_epochs": num_epochs,
+        "subsample_size": subsample_size,
+        "type_cap": type_cap,
+        "num_subsamples": num_subsamples,
+    }
+    setup = make_setup(
+        family="modernbert",
+        corpus_size=corpus_size,
+        min_freq=min_freq,
+        num_epochs=num_epochs,
+        subsample_size=subsample_size,
+        type_cap=type_cap,
+        num_subsamples=num_subsamples,
+    )
+    results = load_results(setup=setup, verbose=verbose)
+    _plot_all(
+        results=results,
+        axis=layer_axis(results["layer"].n_unique()),
+        num_epochs=num_epochs,
+        robustness_epochs=setup.robustness_epochs,
+        figure_dir=get_figure_dir(**analysis_params),
+        title_prefix="",
+        point_cloud_panels=[(layer, setup, layer) for layer in visual_layers],
+        visual_seed=visual_seed,
+        visual_subsample=visual_subsample,
+        skip_point_clouds=skip_point_clouds,
+        overwrite=overwrite,
+        verbose=verbose,
+    )
+
+
+def plot_w2v_results(
+    corpus_size: int,
+    min_freq: int,
+    num_epochs: int,
+    subsample_size: int,
+    type_cap: int,
+    num_subsamples: int,
+    arch: str,
+    visual_seed: int,
+    visual_subsample: int,
+    visual_windows: list[int],
+    skip_point_clouds: bool,
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    """Figures and tables of the word2vec models of one architecture, over
+    window sizes; otherwise as for ModernBERT.
+    """
+    analysis_params = {
+        "corpus_size": corpus_size,
+        "min_freq": min_freq,
+        "num_epochs": num_epochs,
+        "subsample_size": subsample_size,
+        "type_cap": type_cap,
+        "num_subsamples": num_subsamples,
+    }
+    setups = {
+        window: make_setup(
+            family="word2vec",
+            corpus_size=corpus_size,
+            min_freq=min_freq,
+            num_epochs=num_epochs,
+            subsample_size=subsample_size,
+            type_cap=type_cap,
+            num_subsamples=num_subsamples,
+            arch=arch,
+            window=window,
+        )
+        for window in WINDOW_AXIS.values
+    }
+    _plot_all(
+        results=load_w2v_results(setups=setups, verbose=verbose),
+        axis=WINDOW_AXIS,
+        num_epochs=num_epochs,
+        robustness_epochs=setups[WINDOW_AXIS.values[0]].robustness_epochs,
+        figure_dir=get_w2v_figure_dir(arch=arch, **analysis_params),
+        title_prefix=f"word2vec {W2V_ARCH_LABELS[arch]} · ",
+        point_cloud_panels=[
+            (window, setups[window], 0) for window in visual_windows
+        ],
+        visual_seed=visual_seed,
+        visual_subsample=visual_subsample,
+        skip_point_clouds=skip_point_clouds,
+        overwrite=overwrite,
+        verbose=verbose,
+    )

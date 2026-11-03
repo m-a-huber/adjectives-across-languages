@@ -24,8 +24,8 @@ from transformers.models.modernbert.modeling_modernbert import (
 
 from config import (
     CORPUS_OUT_DIR,
-    MODEL_OUT_DIR,
-    ROBUSTNESS_EPOCHS,
+    MODERNBERT_MODEL_OUT_DIR,
+    MODERNBERT_ROBUSTNESS_EPOCHS,
     ROBUSTNESS_SEED,
 )
 from scripts.utils.tokenizer_creation import get_tokenizer
@@ -68,8 +68,8 @@ def get_model_dir(
     seed: int,
 ) -> Path:
     return Path(
-        f"{MODEL_OUT_DIR}/{lang}/models_{lang}_{corpus_size:_}_min_freq_"
-        f"{min_freq}_epochs_{num_epochs}/seed_{seed}"
+        f"{MODERNBERT_MODEL_OUT_DIR}/{lang}/models_{lang}_{corpus_size:_}_"
+        f"min_freq_{min_freq}_epochs_{num_epochs}/seed_{seed}"
     )
 
 
@@ -381,7 +381,11 @@ def train_model(
             EpochModelSaver(
                 # Epochs at or beyond the last one would duplicate the
                 # final model
-                epochs=tuple(e for e in ROBUSTNESS_EPOCHS if e < num_epochs),
+                epochs=tuple(
+                    e
+                    for e in MODERNBERT_ROBUSTNESS_EPOCHS
+                    if e < num_epochs
+                ),
                 model_dir=model_dir,
                 tokenizer=tokenizer,
             )

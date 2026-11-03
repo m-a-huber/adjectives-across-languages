@@ -9,7 +9,7 @@ import transformers
 from tqdm import tqdm
 from transformers import AutoModel, PreTrainedTokenizerFast
 
-from config import PROBING_OUT_DIR
+from config import MODERNBERT_PROBING_OUT_DIR
 from scripts.model_training.modernbert_training import (
     FINAL_MODEL_FILE,
     get_model_dir,
@@ -40,8 +40,8 @@ def get_embedding_dir(
     epoch: int,
 ) -> Path:
     seed_dir = Path(
-        f"{PROBING_OUT_DIR}/{lang}/embeddings_{lang}_{corpus_size:_}_min_freq_"
-        f"{min_freq}_epochs_{num_epochs}/seed_{seed}"
+        f"{MODERNBERT_PROBING_OUT_DIR}/{lang}/embeddings_{lang}_"
+        f"{corpus_size:_}_min_freq_{min_freq}_epochs_{num_epochs}/seed_{seed}"
     )
     return seed_dir if epoch == num_epochs else seed_dir / f"epoch_{epoch}"
 

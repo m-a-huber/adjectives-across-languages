@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
@@ -11,7 +12,6 @@ from scripts.analysis.separation_metrics import (
     PairData,
 )
 from scripts.analysis.subsampling import (
-    get_analysis_dir,
     get_subsample_path,
     load_subsamples,
     metadata_fingerprint,
@@ -21,9 +21,11 @@ from scripts.probing.embedding_extraction import (
     EMBEDDINGS_FILE,
     INFO_FILE,
     METADATA_FILE,
-    get_embedding_dir,
 )
 from scripts.utils.seeding import keyed_rng
+
+if TYPE_CHECKING:
+    from scripts.utils.model_setup import ModelSetup
 
 # Class pairs compared within each probe set, as (first role, second role)
 PAIRS: dict[str, tuple[str, str]] = {
@@ -92,30 +94,18 @@ def preprocess(
 
 def compute_separation_metric(
     metric_name: str,
+    setup: "ModelSetup",
     lang: str,
-    corpus_size: int,
-    min_freq: int,
-    num_epochs: int,
     seed: int,
     epoch: int | None,
-    subsample_size: int,
-    type_cap: int,
-    num_subsamples: int,
     n_jobs: int,
     overwrite: bool,
     verbose: bool,
 ) -> None:
     metric = SEPARATION_METRICS[metric_name]
+    num_epochs = setup.num_epochs
     epoch = num_epochs if epoch is None else epoch
-    analysis_dir = get_analysis_dir(
-        lang=lang,
-        corpus_size=corpus_size,
-        min_freq=min_freq,
-        num_epochs=num_epochs,
-        subsample_size=subsample_size,
-        type_cap=type_cap,
-        num_subsamples=num_subsamples,
-    )
+    analysis_dir = setup.analysis_dir(lang)
     out_path = get_sm_path(
         analysis_dir=analysis_dir,
         metric=metric.name,
@@ -133,14 +123,7 @@ def compute_separation_metric(
             f"No subsamples at {subsample_path}; run the subsampling first"
         )
     subsamples, subsample_info = load_subsamples(subsample_path)
-    embedding_dir = get_embedding_dir(
-        lang=lang,
-        corpus_size=corpus_size,
-        min_freq=min_freq,
-        num_epochs=num_epochs,
-        seed=seed,
-        epoch=epoch,
-    )
+    embedding_dir = setup.embedding_dir(lang=lang, seed=seed, epoch=epoch)
     if not (embedding_dir / INFO_FILE).exists():
         raise FileNotFoundError(
             f"No complete extraction at {embedding_dir}; run the embedding "
@@ -165,7 +148,7 @@ def compute_separation_metric(
 
     class_pairs = _class_pairs(lang)
     for class_a, class_b in class_pairs:
-        for r in range(num_subsamples):
+        for r in range(setup.num_subsamples):
             if np.intersect1d(
                 subsamples[class_a][r], subsamples[class_b][r]
             ).size:
@@ -176,7 +159,7 @@ def compute_separation_metric(
     needed = np.unique(
         np.concatenate([s.ravel() for s in subsamples.values()])
     )
-    labels = np.repeat([0, 1], subsample_size).astype(np.int8)
+    labels = np.repeat([0, 1], setup.subsample_size).astype(np.int8)
 
     records: list[dict] = []
     num_layers = embeddings.shape[0]
@@ -192,7 +175,7 @@ def compute_separation_metric(
         )
         tasks = []
         for class_a, class_b in class_pairs:
-            for r in range(num_subsamples):
+            for r in range(setup.num_subsamples):
                 rows = np.concatenate(
                     [subsamples[class_a][r], subsamples[class_b][r]]
                 )

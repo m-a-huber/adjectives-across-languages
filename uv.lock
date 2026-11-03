@@ -658,22 +658,6 @@ wheels = [
 ]
 
 [[package]]
-name = "dowker-rips-complex"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "giotto-ph" },
-    { name = "numba" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "scikit-learn" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/44/c2/ca7b3e2340664d50b295dc57f987b9ef9b57347a3858b85e69d3da03c900/dowker_rips_complex-2.0.0.tar.gz", hash = "sha256:7a09a96c5978c252f19dd428c82a068686de3fa9e1ea81cdbb52ee87487ee29b", size = 8925, upload-time = "2026-01-30T16:56:00.237Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/93/c0/2dc5623cf79c64c0f9ba025155e1ebb2e783d315624d232f445150ccd5af/dowker_rips_complex-2.0.0-py3-none-any.whl", hash = "sha256:cd94d3865cdd76e6e6b3ab53f1023bd13c9044a00f4abf607a6e9078deffcdc0", size = 8180, upload-time = "2026-01-30T16:55:59.051Z" },
-]
-
-[[package]]
 name = "einops"
 version = "0.8.2"
 source = { registry = "https://pypi.org/simple" }
@@ -899,29 +883,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a5/d3/8650919bc3c7c6e90ee3fa7fd618bf373cbbe55dff043bd67353dbb20cd8/ftfy-6.3.1.tar.gz", hash = "sha256:9b3c3d90f84fb267fe64d375a07b7f8912d817cf86009ae134aa03e1819506ec", size = 308927, upload-time = "2024-10-26T00:50:35.149Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ab/6e/81d47999aebc1b155f81eca4477a616a70f238a2549848c38983f3c22a82/ftfy-6.3.1-py3-none-any.whl", hash = "sha256:7c70eb532015cd2f9adb53f101fb6c7945988d023a085d127d1573dc49dd0083", size = 44821, upload-time = "2024-10-26T00:50:33.425Z" },
-]
-
-[[package]]
-name = "giotto-ph"
-version = "0.2.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "scikit-learn" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.16.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/93/236de3e9d4c6ef9d77865c189f1e675ba67623dbeefa69748cfb94b7ccf7/giotto_ph-0.2.4-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:85158dcba2c9340508556b42a92c11b0cedffd64ecf01d196bbd9044390aebdf", size = 800304, upload-time = "2024-05-30T08:14:08.9Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/e3/c715eafeb6f34f8dd9a64c48643c5812edd41fc5f2dde5ef318bcbb07cb7/giotto_ph-0.2.4-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8533c908b5124b13024e0e8c800a1ef9434bfd11c80b6dc9271e80e69bdfce13", size = 554581, upload-time = "2024-05-30T08:04:04.981Z" },
-    { url = "https://files.pythonhosted.org/packages/10/1d/fe54d20a58ee76b7965058a417f340c86c068e6b34eab3a497c68e3d1357/giotto_ph-0.2.4-cp310-cp310-win_amd64.whl", hash = "sha256:d2921c1279ffbc0cfcd54574e40b37f3b81e9998fb1a3980b0c75562bd4b058e", size = 407045, upload-time = "2024-05-30T08:08:56.886Z" },
-    { url = "https://files.pythonhosted.org/packages/23/3d/658e888e7705b79f7c77aaab28f1ac928f76734e61b1b98b2df574d7f54e/giotto_ph-0.2.4-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:a583a3715d96f2eba0b706d735c19056e9fd8e8413e25a007d3ecca562812b2b", size = 807402, upload-time = "2024-05-30T08:14:11.804Z" },
-    { url = "https://files.pythonhosted.org/packages/5f/34/735317b5a23a6b47b56c2359083e2b0d3bc1a3db4d5110bbcad299769749/giotto_ph-0.2.4-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:cf044e7dd8a893abd92824989556974847ca1a7ad57345efd140870ad8f2bbd9", size = 558763, upload-time = "2024-05-30T08:04:06.651Z" },
-    { url = "https://files.pythonhosted.org/packages/0c/1d/3de57bb01660df29ca783bf267b8cfb219e4e9257aaaf83d848f916e27bb/giotto_ph-0.2.4-cp311-cp311-win_amd64.whl", hash = "sha256:0efe781aa51eded6645f62f1266e00ed72a5e81fe87b8fe8208a01d65cfeb074", size = 409982, upload-time = "2024-05-30T08:08:58.216Z" },
-    { url = "https://files.pythonhosted.org/packages/16/8b/9ba340e91990e8493683147d11e43df4ea5d5d42187e5e1efb6342e247fc/giotto_ph-0.2.4-cp312-cp312-macosx_10_9_universal2.whl", hash = "sha256:605ff12d7e0251223ce0cb2e0f0794518ced5389e50a8fbeba7a924585931716", size = 805971, upload-time = "2024-05-30T08:14:14.033Z" },
-    { url = "https://files.pythonhosted.org/packages/87/01/d62936007ec193a3b3dc5526158a54224772f2538944747565ddc5a43884/giotto_ph-0.2.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:69bf73304f7a454f7144b2cee83e188f51896a9bcb9e823fa6c75aa36ca11da9", size = 556960, upload-time = "2024-05-30T08:04:07.867Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/48/cebadab04348f80a1ddbd703d547e40aa0504f0f1f91a0b5e36c7dd2d902/giotto_ph-0.2.4-cp312-cp312-win_amd64.whl", hash = "sha256:dc8a35c3df35b00c68a5639aac647f2a2747bb7bf342e194bc0d8ab1a548d413", size = 408033, upload-time = "2024-05-30T08:08:59.514Z" },
 ]
 
 [[package]]
@@ -2881,7 +2842,6 @@ dependencies = [
     { name = "accelerate" },
     { name = "conllu" },
     { name = "datasets" },
-    { name = "dowker-rips-complex" },
     { name = "flash-attn" },
     { name = "ftfy" },
     { name = "gudhi" },
@@ -2913,7 +2873,6 @@ requires-dist = [
     { name = "accelerate", specifier = ">=1.10.1" },
     { name = "conllu", specifier = ">=6.0.0" },
     { name = "datasets", specifier = ">=3.2.0" },
-    { name = "dowker-rips-complex", specifier = ">=2.0.0" },
     { name = "flash-attn", specifier = "==2.8.3.post1+cu.12.8.torch.2.8", index = "https://wheels.astral.sh/simple/cu128/" },
     { name = "ftfy", specifier = ">=6.3.1" },
     { name = "gudhi", specifier = ">=3.13.0" },

@@ -9,7 +9,6 @@ dependencies = [
     "accelerate>=1.10.1",
     "conllu>=6.0.0",
     "datasets>=3.2.0",
-    "dowker-rips-complex>=2.0.0",
     "flash-attn==2.8.3.post1+cu.12.8.torch.2.8",
     "ftfy>=6.3.1",
     "gudhi>=3.13.0",

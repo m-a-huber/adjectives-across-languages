@@ -44,4 +44,5 @@ SMETRIC = SeparationMetric(
     ),
     compute=compute,
     chance_level=0.5,
+    bounds=(0.0, 1.0),
 )

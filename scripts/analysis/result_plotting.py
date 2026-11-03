@@ -76,6 +76,9 @@ STATIC_FORMATS = ("pdf", "png")
 
 PROJECTIONS = ("PCA", "UMAP", "t-SNE")
 
+# Buffer around fixed y-ranges, as a fraction of the range
+Y_RANGE_BUFFER = 0.03
+
 
 def get_figure_dir(
     corpus_size: int,
@@ -299,6 +302,32 @@ def _label_axes(
     )
 
 
+def _set_bounded_ranges(
+    fig: go.Figure,
+    metrics: list[str],
+    num_cols: int,
+    curve_values: pl.DataFrame,
+) -> None:
+    """For metrics with a chance level and an upper bound (e.g. accuracies),
+    fix the y-range from chance to the upper bound plus a small buffer, so
+    rows are comparable and the chance line is visible; extended downwards
+    if some value lies below chance, so nothing is clipped.
+    """
+    for row, metric in enumerate(metrics, start=1):
+        sm = SEPARATION_METRICS[metric]
+        if sm.chance_level is None or sm.bounds is None:
+            # Fixing the range of some axes switches autorange off for the
+            # others, so re-enable it explicitly
+            fig.update_yaxes(autorange=True, row=row)
+            continue
+        upper = sm.bounds[1]
+        buffer = Y_RANGE_BUFFER * (upper - sm.chance_level)
+        lowest = curve_values.filter(pl.col("sm") == metric)["min"].to_numpy()
+        lower = min(sm.chance_level, lowest.min()) - buffer
+        for col in range(1, num_cols + 1):
+            fig.update_yaxes(range=[lower, upper + buffer], row=row, col=col)
+
+
 def plot_sm_curves(
     curve_values: pl.DataFrame,
     num_epochs: int,
@@ -414,6 +443,7 @@ def plot_sm_curves(
             )
     _add_chance_lines(fig, metrics, len(probe_sets))
     _label_axes(fig, metrics, len(probe_sets), num_layers)
+    _set_bounded_ranges(fig, metrics, len(probe_sets), curve_values)
     fig.update_layout(
         title={
             "text": (
@@ -587,29 +617,27 @@ def _add_band_line(
 
 def plot_triangle(
     triangle_curve_values: pl.DataFrame,
-    curve_values: pl.DataFrame,
     num_epochs: int,
 ) -> go.Figure:
-    """Rows: position t of the adjective class on the noun-verb axis, its
-    distinctness h (distance from the axis, relative to the noun-verb
-    distance) and the raw energy distances they are computed from; columns:
-    probe sets.
+    """Rows: position t of the adjective class on the noun-verb axis and
+    its distinctness h (distance from the axis, relative to the noun-verb
+    distance); columns: probe sets. The energy distances they are computed
+    from are in the energy row of the separation-metric curves.
     """
     probe_sets = [
         p
         for p in probe_set_order()
         if p in set(triangle_curve_values["probe_set"])
     ]
-    energy = curve_values.filter(pl.col("sm") == ENERGY_METRIC)
     num_layers = triangle_curve_values["layer"].n_unique()
     adj_color = ROLE_COLORS["ADJ"]
     fig = make_subplots(
-        rows=3,
+        rows=2,
         cols=len(probe_sets),
         shared_yaxes="rows",
         subplot_titles=probe_sets,
         horizontal_spacing=0.025,
-        vertical_spacing=0.07,
+        vertical_spacing=0.12,
     )
     for col, probe_set in enumerate(probe_sets, start=1):
         d = triangle_curve_values.filter(
@@ -634,28 +662,6 @@ def plot_triangle(
                     f"<b>{probe_set}</b> · ADJ {label}<br>"
                     "Layer %{x}: %{y:.3f}<br>"
                     "Seed range %{customdata[0]:.3f}-%{customdata[1]:.3f}"
-                    "<extra></extra>"
-                ),
-            )
-        for pair in PAIRS:
-            e = energy.filter(
-                (pl.col("probe_set") == probe_set) & (pl.col("pair") == pair)
-            ).sort("layer")
-            _add_band_line(
-                fig,
-                row=3,
-                col=col,
-                data=e,
-                mean="mean",
-                low="min",
-                high="max",
-                color=PAIR_COLORS[pair],
-                name=PAIR_LABELS[pair],
-                show_legend=col == 1,
-                hover=(
-                    f"<b>{probe_set}</b> · {PAIR_LABELS[pair]}<br>"
-                    "Layer %{x}: %{y:.4f}<br>"
-                    "Seed range %{customdata[0]:.4f}-%{customdata[1]:.4f}"
                     "<extra></extra>"
                 ),
             )
@@ -688,9 +694,8 @@ def plot_triangle(
         )
     fig.update_yaxes(title_text="Position of ADJ on N-V axis", row=1, col=1)
     fig.update_yaxes(title_text="Distinctness of ADJ", row=2, col=1)
-    fig.update_yaxes(title_text="Energy distance", row=3, col=1)
     for col in range(1, len(probe_sets) + 1):
-        fig.update_xaxes(title_text="Layer", row=3, col=col)
+        fig.update_xaxes(title_text="Layer", row=2, col=col)
     fig.update_xaxes(
         tickmode="array",
         tickvals=list(range(num_layers)),
@@ -707,7 +712,9 @@ def plot_triangle(
             "font": {"size": 15},
         }
     )
-    _style(fig, width=300 * len(probe_sets) + 140, height=3 * 300 + 170)
+    _style(fig, width=300 * len(probe_sets) + 140, height=2 * 300 + 150)
+    # No legend (single series), so less space above the subplots
+    fig.update_layout(margin_t=90)
     return fig
 
 
@@ -903,7 +910,7 @@ def plot_results(
         stem = figure_dir / "triangle"
         if overwrite or not Path(f"{stem}.html").exists():
             _write(
-                plot_triangle(triangle_curve_values, curve_values, num_epochs),
+                plot_triangle(triangle_curve_values, num_epochs),
                 stem,
                 verbose,
             )

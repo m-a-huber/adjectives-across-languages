@@ -37,3 +37,6 @@ class SeparationMetric:
     # Value expected for unseparated classes, if known (e.g. 0.5 for a
     # balanced accuracy); None if it depends on the geometry
     chance_level: float | None
+    # Theoretical (lower, upper) bounds of the value, if any (e.g. (0, 1) for
+    # an accuracy); together with chance_level, fixes the plotted y-range
+    bounds: tuple[float, float] | None = None

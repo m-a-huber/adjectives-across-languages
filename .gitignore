@@ -7,3 +7,5 @@ outfiles_*/
 *.ipynb
 *.md
 !README.md
+# kōan build output (machine-specific: -march=native)
+third_party/koan/build/

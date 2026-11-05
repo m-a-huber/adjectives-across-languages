@@ -15,6 +15,9 @@ MODERNBERT_ANALYSIS_OUT_DIR: str = "outfiles_analysis_modernbert"
 W2V_MODEL_OUT_DIR: str = "outfiles_model_word2vec"
 W2V_PROBING_OUT_DIR: str = "outfiles_probing_word2vec"
 W2V_ANALYSIS_OUT_DIR: str = "outfiles_analysis_word2vec"
+# kōan, which trains the CBOW word2vec models (built by
+# third_party/build_koan.sh)
+KOAN_BINARY: str = "third_party/koan/build/koan"
 
 CORPUS_SIZE: int = 50_000_000
 
@@ -36,7 +39,7 @@ MODERNBERT_ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 # word2vec comparison: architectures and context-window sizes (one model per
 # combination and seed) and training epochs. The robustness check uses
 # ROBUSTNESS_SEED; unlike for ModernBERT, its shorter models are separate
-# runs (gensim's learning rate decays over the total number of epochs)
+# runs (the learning rate decays over the total number of epochs)
 W2V_ARCHITECTURES: tuple[str, ...] = ("sgns", "cbow")
 W2V_WINDOWS: tuple[int, ...] = (2, 4, 8, 16)
 W2V_NUM_EPOCHS: int = 15

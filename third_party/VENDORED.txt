@@ -1,0 +1,32 @@
+koan/ is a vendored copy of kōan, a word2vec negative-sampling implementation
+with the corrected CBOW update (Ozan İrsoy, Adrian Benton, Karl Stratos,
+"Corrected CBOW Performs as well as Skip-gram", Workshop on Insights from
+Negative Results in NLP, 2021). It trains the CBOW word2vec models; SGNS is
+trained with gensim.
+
+Upstream:  https://github.com/bloomberg/koan, commit
+           c22fccdd6f359b5e7f4889b9969486ed27f76894 (2021-11-08), Apache-2.0
+           (koan/LICENSE)
+Eigen:     https://gitlab.com/libeigen/eigen, commit
+           fdf2ee62c5174441076fb64c9737d89bbe102759 (2020-12-12; the commit
+           pinned by kōan's submodule), MPL-2.0 (koan/eigen/COPYING.*). Only
+           the header library (Eigen/) and the license files are vendored.
+
+Not vendored: the git metadata, upstream's benchmark images, and the parts of
+the Eigen repository other than its headers.
+
+Local modification: koan_seed.patch (already applied to koan/). Upstream
+hard-codes all random seeds, so independent repetitions are impossible. The
+patch adds a --seed option that seeds the embedding initialization (std::rand,
+used by Eigen's setRandom), the sentence shuffling, and each thread's
+word-dropping / context-width generator and negative sampler, the latter two
+from std::seed_seq{seed, thread, stream} so that streams of different seeds
+and threads don't overlap. Upstream seeded every thread's negative sampler
+identically (default-constructed); the patch gives each its own stream.
+Training is otherwise unchanged.
+
+Check that koan/ is upstream plus the patch:
+    cd third_party/koan && patch -p1 -R --dry-run < ../koan_seed.patch
+
+Build (on every machine that trains; -march=native): bash
+third_party/build_koan.sh

@@ -1,5 +1,15 @@
-"""word2vec models (gensim) trained on the same corpora as the ModernBERT
-models, as a static, purely distributional reference.
+"""word2vec models trained on the same corpora as the ModernBERT models, as a
+static, purely distributional reference.
+
+SGNS is trained with gensim, CBOW with the vendored kōan (third_party/koan,
+see third_party/VENDORED.txt). gensim, like the original word2vec tool,
+applies the full error of the averaged context to every context vector
+instead of its share (1 / number of context words), so CBOW's effective
+learning rate grows with the window (it diverged for zh, window 16, 15
+epochs); kōan implements the corrected update (İrsoy, Benton & Stratos 2021).
+Both otherwise share the training procedure: shrinking windows, frequent-word
+downsampling, unigram^0.75 negative sampling, the initialization, a linearly
+decaying learning rate and lock-free multithreading.
 
 The input is the full training corpus, one paragraph per line, normalized and
 pre-tokenized by the language's tokenizer, with out-of-vocabulary words
@@ -12,16 +22,20 @@ that vocabulary exactly (checked before training). ModernBERT trains on a
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import time
 import zlib
 from pathlib import Path
 
 import gensim
-from gensim.models import Word2Vec
+import numpy as np
+from gensim.models import KeyedVectors, Word2Vec
 from gensim.models.callbacks import CallbackAny2Vec
 from tqdm import tqdm
 
-from config import CORPUS_OUT_DIR, W2V_MODEL_OUT_DIR
+from config import CORPUS_OUT_DIR, KOAN_BINARY, W2V_MODEL_OUT_DIR
 from scripts.model_training.modernbert_training import HIDDEN_SIZE
 from scripts.utils.probe_loading import split_into_tokens
 from scripts.utils.tokenizer_creation import (
@@ -31,6 +45,8 @@ from scripts.utils.tokenizer_creation import (
 )
 
 ARCHITECTURES = ("sgns", "cbow")
+IMPLEMENTATIONS = {"sgns": "gensim", "cbow": "koan"}
+KOAN_COMMIT = "c22fccdd6f359b5e7f4889b9969486ed27f76894"
 
 # Same dimension as ModernBERT's hidden states, so that the dimension-
 # sensitive separation metrics are comparable
@@ -39,12 +55,11 @@ NEGATIVE = 5
 NS_EXPONENT = 0.75
 # Downsampling threshold for frequent words
 SAMPLE = 1e-3
-# Initial learning rates of the original word2vec tool, decayed linearly to
-# MIN_ALPHA over all epochs
-LEARNING_RATES = {"sgns": 0.025, "cbow": 0.05}
+# Initial learning rates, decayed linearly to MIN_ALPHA over all epochs:
+# the original word2vec tool's for SGNS, kōan's recommendation for corrected
+# CBOW (whose context vectors take smaller steps than uncorrected CBOW's)
+LEARNING_RATES = {"sgns": 0.025, "cbow": 0.075}
 MIN_ALPHA = 1e-4
-# CBOW averages (rather than sums) the context vectors
-CBOW_MEAN = 1
 # Effective window drawn uniformly from 1..window per centre word
 SHRINK_WINDOWS = True
 
@@ -220,10 +235,10 @@ class _EpochProgress(CallbackAny2Vec):
 
 
 def _check_vocab(
-    model: Word2Vec,
+    vectors: KeyedVectors,
     tokenizer_vocab: set[str],
 ) -> None:
-    w2v_vocab = {str(word) for word in model.wv.index_to_key} - {UNK_TOKEN}
+    w2v_vocab = {str(word) for word in vectors.index_to_key} - {UNK_TOKEN}
     if w2v_vocab != tokenizer_vocab:
         missing = sorted(tokenizer_vocab - w2v_vocab)[:10]
         extra = sorted(w2v_vocab - tokenizer_vocab)[:10]
@@ -232,6 +247,190 @@ def _check_vocab(
             f"the tokenizer's ({len(tokenizer_vocab):_}); e.g. missing "
             f"{missing}, extra {extra}"
         )
+
+
+def _train_gensim(
+    input_path: Path,
+    tokenizer_vocab: set[str],
+    min_freq: int,
+    window: int,
+    epochs: int,
+    seed: int,
+    workers: int,
+    verbose: bool,
+) -> tuple[KeyedVectors, int, int]:
+    """SGNS with gensim; returns the vectors and the corpus' numbers of
+    tokens and lines.
+    """
+    model = Word2Vec(
+        vector_size=VECTOR_SIZE,
+        window=window,
+        min_count=min_freq,
+        sg=1,
+        hs=0,
+        negative=NEGATIVE,
+        ns_exponent=NS_EXPONENT,
+        alpha=LEARNING_RATES["sgns"],
+        min_alpha=MIN_ALPHA,
+        sample=SAMPLE,
+        shrink_windows=SHRINK_WINDOWS,
+        seed=seed,
+        hashfxn=_stable_hash,
+        workers=workers,
+        epochs=epochs,
+    )
+    if verbose:
+        tqdm.write(f"Counting the vocabulary of {input_path}...")
+    model.build_vocab(corpus_file=str(input_path))
+    _check_vocab(model.wv, tokenizer_vocab)
+    if verbose:
+        tqdm.write(
+            f"Training sgns (gensim), window {window}, seed {seed}, {epochs} "
+            f"epochs ({len(model.wv):_} words, {model.corpus_total_words:_} "
+            f"tokens, {workers} workers)"
+        )
+    model.train(
+        corpus_file=str(input_path),
+        total_examples=model.corpus_count,
+        total_words=model.corpus_total_words,
+        epochs=model.epochs,
+        callbacks=(
+            [_EpochProgress(f"sgns, window {window}, seed {seed}")]
+            if verbose
+            else []
+        ),
+    )
+    num_tokens, num_lines = model.corpus_total_words, model.corpus_count
+    # Set by build_vocab
+    assert num_tokens is not None and num_lines is not None
+    return model.wv, num_tokens, num_lines
+
+
+def _read_koan_vectors(
+    embedding_path: Path,
+) -> KeyedVectors:
+    """kōan's text output: per line a word and its vector; the vocabulary
+    file next to it has per line a word and its count.
+    """
+    counts = {}
+    with open(f"{embedding_path}.vocab", encoding="utf-8") as f_in:
+        for line in f_in:
+            word, count = line.rstrip("\n").split(" ")
+            counts[word] = int(count)
+    words, rows = [], []
+    with open(embedding_path, encoding="utf-8") as f_in:
+        for line in f_in:
+            word, *values = line.rstrip("\n").split(" ")
+            if len(values) != VECTOR_SIZE:
+                raise RuntimeError(
+                    f"Malformed line for {word!r} in {embedding_path}"
+                )
+            words.append(word)
+            rows.append(np.array(values, dtype=np.float32))
+    if len(words) != len(counts) or set(words) != set(counts):
+        raise RuntimeError(
+            f"Words of {embedding_path} differ from its vocabulary file"
+        )
+    # Most frequent first, as in gensim
+    order = sorted(range(len(words)), key=lambda i: -counts[words[i]])
+    vectors = KeyedVectors(vector_size=VECTOR_SIZE)
+    vectors.add_vectors(
+        [words[i] for i in order], np.stack([rows[i] for i in order])
+    )
+    for word, count in counts.items():
+        vectors.set_vecattr(word, "count", count)
+    return vectors
+
+
+def _train_koan(
+    input_path: Path,
+    tokenizer_vocab: set[str],
+    min_freq: int,
+    window: int,
+    epochs: int,
+    seed: int,
+    workers: int,
+    work_dir: Path,
+    verbose: bool,
+) -> tuple[KeyedVectors, int, int]:
+    """Corrected CBOW with kōan; returns the vectors and the corpus' numbers
+    of tokens and lines.
+    """
+    if not Path(KOAN_BINARY).is_file():
+        raise FileNotFoundError(
+            f"kōan not built at {KOAN_BINARY}; run "
+            "`bash third_party/build_koan.sh` on this machine"
+        )
+    shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir(parents=True)
+    embedding_path = work_dir / "embeddings.txt"
+    command = [
+        KOAN_BINARY,
+        "--files",
+        str(input_path),
+        "--cbow",
+        "true",
+        "--use-bad-update",
+        "false",
+        "--dim",
+        str(VECTOR_SIZE),
+        "--context-size",
+        str(window),
+        "--negatives",
+        str(NEGATIVE),
+        "--ns-exponent",
+        str(NS_EXPONENT),
+        "--downsample-threshold",
+        str(SAMPLE),
+        "--learning-rate",
+        str(LEARNING_RATES["cbow"]),
+        "--min-learning-rate",
+        str(MIN_ALPHA),
+        "--min-count",
+        str(min_freq),
+        "--epochs",
+        str(epochs),
+        "--threads",
+        str(workers),
+        "--seed",
+        str(seed),
+        "--enforce-max-line-length",
+        "--embedding-path",
+        str(embedding_path),
+    ]
+    if verbose:
+        tqdm.write(
+            f"Training cbow (kōan), window {window}, seed {seed}, {epochs} "
+            f"epochs ({workers} workers)"
+        )
+    else:
+        command.append("--no-progress")
+    # kōan's output, echoed when verbose, is kept for its sentence count and
+    # in case of failure
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    assert process.stdout is not None
+    output = bytearray()
+    while chunk := os.read(process.stdout.fileno(), 4096):
+        output += chunk
+        if verbose:
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.flush()
+    text = output.decode("utf-8", errors="replace")
+    if process.wait() != 0:
+        raise RuntimeError(
+            f"kōan failed (exit {process.returncode}):\n{text[-3000:]}"
+        )
+    vectors = _read_koan_vectors(embedding_path)
+    _check_vocab(vectors, tokenizer_vocab)
+    num_lines = int(text.split("Total training sentences:")[1].split()[0])
+    num_tokens = sum(
+        int(vectors.get_vecattr(word, "count"))
+        for word in vectors.index_to_key
+    )
+    shutil.rmtree(work_dir)
+    return vectors, num_tokens, num_lines
 
 
 def train_word2vec(
@@ -279,54 +478,39 @@ def train_word2vec(
     tokenizer_vocab = set(tokenizer.get_vocab()) - set(SPECIAL_TOKENS)
     workers = workers or os.cpu_count() or 1
 
-    model = Word2Vec(
-        vector_size=VECTOR_SIZE,
-        window=window,
-        min_count=min_freq,
-        sg=int(arch == "sgns"),
-        hs=0,
-        negative=NEGATIVE,
-        ns_exponent=NS_EXPONENT,
-        cbow_mean=CBOW_MEAN,
-        alpha=LEARNING_RATES[arch],
-        min_alpha=MIN_ALPHA,
-        sample=SAMPLE,
-        shrink_windows=SHRINK_WINDOWS,
-        seed=seed,
-        hashfxn=_stable_hash,
-        workers=workers,
-        epochs=epoch,
-    )
-    if verbose:
-        tqdm.write(f"Counting the vocabulary of {input_path}...")
-    model.build_vocab(corpus_file=str(input_path))
-    _check_vocab(model, tokenizer_vocab)
-    if verbose:
-        tqdm.write(
-            f"Training {arch}, window {window}, seed {seed}, {epoch} epochs "
-            f"({len(model.wv):_} words, {model.corpus_total_words:_} tokens, "
-            f"{workers} workers)"
-        )
     start = time.time()
-    model.train(
-        corpus_file=str(input_path),
-        total_examples=model.corpus_count,
-        total_words=model.corpus_total_words,
-        epochs=model.epochs,
-        callbacks=(
-            [_EpochProgress(f"{arch}, window {window}, seed {seed}")]
-            if verbose
-            else []
-        ),
-    )
+    if arch == "sgns":
+        vectors, num_tokens, num_lines = _train_gensim(
+            input_path=input_path,
+            tokenizer_vocab=tokenizer_vocab,
+            min_freq=min_freq,
+            window=window,
+            epochs=epoch,
+            seed=seed,
+            workers=workers,
+            verbose=verbose,
+        )
+    else:
+        vectors, num_tokens, num_lines = _train_koan(
+            input_path=input_path,
+            tokenizer_vocab=tokenizer_vocab,
+            min_freq=min_freq,
+            window=window,
+            epochs=epoch,
+            seed=seed,
+            workers=workers,
+            work_dir=model_dir / "koan_output",
+            verbose=verbose,
+        )
     seconds = time.time() - start
 
     model_dir.mkdir(parents=True, exist_ok=True)
     (model_dir / TRAINING_INFO_FILE).unlink(missing_ok=True)
-    model.wv.save(str(model_dir / VECTORS_FILE))
+    vectors.save(str(model_dir / VECTORS_FILE))
     info = {
         "language": lang,
         "architecture": arch,
+        "implementation": IMPLEMENTATIONS[arch],
         "window": window,
         "seed": seed,
         "epochs": epoch,
@@ -341,14 +525,21 @@ def train_word2vec(
         "sample": SAMPLE,
         "alpha": LEARNING_RATES[arch],
         "min_alpha": MIN_ALPHA,
-        "cbow_mean": CBOW_MEAN if arch == "cbow" else None,
+        # Mean of the context vectors, each updated with its share of the
+        # error
+        "cbow_update": "corrected" if arch == "cbow" else None,
         "shrink_windows": SHRINK_WINDOWS,
-        "vocab_size": len(model.wv),
-        "corpus_total_words": model.corpus_total_words,
-        "corpus_lines": model.corpus_count,
+        "vocab_size": len(vectors),
+        "corpus_total_words": num_tokens,
+        "corpus_lines": num_lines,
         "workers": workers,
         "training_seconds": round(seconds, 1),
-        "gensim_version": gensim.__version__,
+        "gensim_version": gensim.__version__ if arch == "sgns" else None,
+        "koan_version": (
+            f"{KOAN_COMMIT} + third_party/koan_seed.patch"
+            if arch == "cbow"
+            else None
+        ),
     }
     with open(model_dir / TRAINING_INFO_FILE, "w", encoding="utf-8") as f_out:
         json.dump(info, f_out, indent=2)

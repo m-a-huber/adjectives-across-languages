@@ -1,0 +1,94 @@
+diff -ruN a/koan/sample.h b/koan/sample.h
+--- a/koan/sample.h	2026-11-04 14:13:42.214816660 +0100
++++ b/koan/sample.h	2026-11-04 14:13:42.473102430 +0100
+@@ -117,6 +117,7 @@
+   }
+ 
+   void set_seed(unsigned seed) { rng_.seed(seed); }
++  void set_seed(std::seed_seq& seq) { rng_.seed(seq); }
+ 
+   Index sample() {
+     Index bucket = macro_dist_(rng_) - 1;
+diff -ruN a/koan/trainer.h b/koan/trainer.h
+--- a/koan/trainer.h	2026-11-04 14:13:42.214848748 +0100
++++ b/koan/trainer.h	2026-11-04 14:13:42.473040383 +0100
+@@ -47,6 +47,9 @@
+     unsigned threads = 8;
+ 
+     bool use_bad_update = false;
++
++    // Master seed of the per-thread random number generators
++    unsigned seed = 123457;
+   };
+ 
+  private:
+@@ -86,8 +89,13 @@
+         table_(table),
+         ctx_(ctx) {
+     for (unsigned i = 0; i < params_.threads; i++) {
+-      gens_.emplace_back(123457 + i);
++      // Distinct, non-overlapping streams per (seed, thread) and per
++      // generator
++      std::seed_seq gen_seq{params_.seed, i, 0u};
++      std::seed_seq neg_seq{params_.seed, i, 1u};
++      gens_.emplace_back(gen_seq);
+       dists_.emplace_back(0., 1.);
++      neg_samplers_[i].set_seed(neg_seq);
+     }
+   }
+ 
+diff -ruN a/koan.cpp b/koan.cpp
+--- a/koan.cpp	2026-11-04 14:13:42.214639019 +0100
++++ b/koan.cpp	2026-11-04 14:13:42.474621544 +0100
+@@ -182,7 +182,6 @@
+ }
+ 
+ int main(int argc, char** argv) {
+-  srand(123457);
+   std::vector<std::string> fnames;
+   unsigned dim = 200;
+   unsigned ctxs = 5;
+@@ -193,6 +192,7 @@
+   bool discard = true;
+   bool cbow = false;
+   bool use_bad_update = false;
++  unsigned seed = 123457;
+   Real downsample_th = 1e-3;
+   Real init_lr = 0.025; // If cbow, initial learning rate 0.075 recommended.
+   Real min_lr = 1e-4;
+@@ -255,6 +255,12 @@
+            "u,use-bad-update",
+            "true|false",
+            "If true, use faulty CBOW update");
++  args.add(seed,
++           "seed",
++           "n",
++           "Master seed of all random number generators (embedding "
++           "initialization, word dropping, context widths, negative "
++           "samples, sentence shuffling)");
+   args.add(
+       downsample_th, "o,downsample-threshold", "x", "Downsample threshold");
+   args.add(ns_exponent,
+@@ -351,6 +357,8 @@
+ 
+   args.add_help();
+   args.parse(argc, argv);
++  // Eigen's setRandom (embedding initialization) draws from std::rand
++  srand(seed);
+ 
+   // Validate arguments
+   KOAN_ASSERT(epochs > 0);
+@@ -518,10 +526,12 @@
+       .negatives = negatives,
+       .threads = num_threads,
+       .use_bad_update = use_bad_update,
++      .seed = seed,
+   };
+ 
+   Trainer trainer(params, table, ctx, prob, neg_prob);
+-  std::mt19937 g(12345);
++  std::seed_seq shuffle_seq{seed, 2u};
++  std::mt19937 g(shuffle_seq);
+ 
+   std::atomic<size_t> tokens{0}, sents{0}, total_tokens{0};
+   std::atomic<float> curr_lr{0};

@@ -15,6 +15,15 @@ MODERNBERT_ANALYSIS_OUT_DIR: str = "outfiles_analysis_modernbert"
 W2V_MODEL_OUT_DIR: str = "outfiles_model_word2vec"
 W2V_PROBING_OUT_DIR: str = "outfiles_probing_word2vec"
 W2V_ANALYSIS_OUT_DIR: str = "outfiles_analysis_word2vec"
+# Figures combining the results of both model families
+COMBINED_FIGURE_OUT_DIR: str = "outfiles_figures_combined"
+# The curves of one family, with a summary of the other one for reference
+W2V_VS_MODERNBERT_DIR: str = (
+    f"{COMBINED_FIGURE_OUT_DIR}/word2vec_vs_modernbert"
+)
+MODERNBERT_VS_W2V_DIR: str = (
+    f"{COMBINED_FIGURE_OUT_DIR}/modernbert_vs_word2vec"
+)
 # kōan, which trains the CBOW word2vec models (built by
 # third_party/build_koan.sh)
 KOAN_BINARY: str = "third_party/koan/build/koan"

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,10 +15,12 @@ from config import (
     ADMISSIBLE_LANGS,
     BALANCED_BINS,
     MODERNBERT_ANALYSIS_OUT_DIR,
+    MODERNBERT_VS_W2V_DIR,
     PROBE_SETS,
     ROBUSTNESS_SEED,
     TRACKED_CLASSES,
     W2V_ANALYSIS_OUT_DIR,
+    W2V_VS_MODERNBERT_DIR,
     W2V_WINDOWS,
 )
 from scripts.analysis.separation_metrics import SEPARATION_METRICS
@@ -81,6 +84,23 @@ PROJECTIONS = ("PCA", "UMAP", "t-SNE")
 Y_RANGE_BUFFER = 0.03
 
 W2V_ARCH_LABELS = {"sgns": "SGNS", "cbow": "CBOW"}
+
+# Metrics comparable across word2vec and ModernBERT (not the energy distance)
+COMBINED_METRICS = ("knn_purity", "linsep")
+# The embedding output: a static lookup per word type, unlike the layers above
+STATIC_LAYER = 0
+# The slot of the reference family, right of the last x value (in x-axis
+# positions, for the window sizes; scaled up for longer axes): the separator's
+# distance to the slot's first range bar, the distance between neighbouring
+# range bars and the margin after the last one
+REFERENCE_SLOT_GAP = 0.4
+REFERENCE_BAR_SPACING = 0.4
+REFERENCE_SLOT_MARGIN = 0.3
+REFERENCE_NUM_BARS = len(PAIRS)
+REFERENCE_BAR_OPACITY = 0.4
+# Line-end labels must stay apart on the panels' fixed y-range, which the
+# word2vec curves fill only partly
+REFERENCE_LABEL_GAP = 0.03
 
 
 @dataclass(frozen=True)
@@ -446,10 +466,12 @@ def plot_sm_curves(
     num_epochs: int,
     axis: XAxis,
     title_prefix: str = "",
+    min_label_gap: float | None = None,
 ) -> go.Figure:
     """One row per metric, one column per probe set: per class pair, the
     mean of the seed-level values over layers (or window sizes), with their
-    range as a band.
+    range as a band. `min_label_gap`: minimum distance on the y-axis between
+    line-end labels (default: relative to the span of the plotted values).
     """
     metrics = [m for m in SEPARATION_METRICS if m in set(curve_values["sm"])]
     probe_sets = [
@@ -546,7 +568,8 @@ def plot_sm_curves(
             metric_values["max"].to_numpy().max()
             - metric_values["min"].to_numpy().min()
         )
-        for y, pair, x in _spread(labels, min_gap=0.06 * span):
+        min_gap = 0.06 * span if min_label_gap is None else min_label_gap
+        for y, pair, x in _spread(labels, min_gap=min_gap):
             fig.add_annotation(
                 x=x,
                 y=y,
@@ -1182,3 +1205,587 @@ def plot_w2v_results(
         overwrite=overwrite,
         verbose=verbose,
     )
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Summary over x values of the family shown in the slot of a figure."""
+
+    # One row per quantity, from `summarize_over`
+    values: pl.DataFrame
+    # Name of the model family, as the slot's tick label
+    name: str
+    # What the summary runs over, in legends and hover labels
+    span: str
+    # Column of the x value the summary runs over
+    column: str
+
+
+def summarize_over(
+    curve_values: pl.DataFrame,
+    x: str,
+    keys: list[str],
+) -> pl.DataFrame:
+    """Per combination of `keys`: the median, minimum and maximum over the x
+    values of `x` of the means over seeds (column `mean`).
+    """
+    return (
+        curve_values.group_by(keys)
+        .agg(
+            median=pl.col("mean").median(),
+            min=pl.col("mean").min(),
+            max=pl.col("mean").max(),
+            **{
+                f"min_{x}": pl.col(x).sort_by("mean").first(),
+                f"max_{x}": pl.col(x).sort_by("mean").last(),
+                f"num_{x}s": pl.len(),
+            },
+        )
+        .sort(keys)
+    )
+
+
+def modernbert_reference(
+    curve_values: pl.DataFrame,
+    keys: list[str],
+) -> pl.DataFrame:
+    """`summarize_over` the contextual layers, and the mean at the static
+    layer, which is of another kind and kept apart.
+    """
+    static = curve_values.filter(pl.col("layer") == STATIC_LAYER).select(
+        *keys, pl.col("mean").alias("static_layer")
+    )
+    return summarize_over(
+        curve_values.filter(pl.col("layer") != STATIC_LAYER),
+        x="layer",
+        keys=keys,
+    ).join(static, on=keys, validate="1:1", maintain_order="left")
+
+
+def _triangle_long(
+    triangle_curve_values: pl.DataFrame,
+    x: str,
+) -> pl.DataFrame:
+    """`triangle_curves` with one row per quantity (`t`, `h`), its mean over
+    seeds in the column `mean`.
+    """
+    frames = []
+    for quantity in ("t", "h"):
+        frames.append(
+            triangle_curve_values.select(
+                "lang",
+                "probe_set",
+                x,
+                pl.lit(quantity).alias("quantity"),
+                pl.col(f"{quantity}_mean").alias("mean"),
+            )
+        )
+    return pl.concat(frames)
+
+
+def _reference_slot(
+    axis: XAxis,
+) -> tuple[float, list[float], float]:
+    """Positions of the separator and the range bars of the reference slot,
+    and the end of the x-axis, with the slot taking up the same share of it
+    for all axes.
+    """
+    scale = (len(axis.values) - 1) / (len(WINDOW_AXIS.values) - 1)
+    separator = len(axis.values) - 1 + REFERENCE_SLOT_GAP * scale
+    first_bar = separator + REFERENCE_SLOT_GAP * scale
+    bars = [
+        first_bar + i * REFERENCE_BAR_SPACING * scale
+        for i in range(REFERENCE_NUM_BARS)
+    ]
+    return separator, bars, bars[-1] + REFERENCE_SLOT_MARGIN * scale
+
+
+def _add_reference_marks(
+    fig: go.Figure,
+    row: int,
+    col: int,
+    x: float,
+    reference: Reference,
+    values: dict,
+    color: str,
+    heading: str,
+    legendgroup: str | None,
+) -> None:
+    """Range bar and median tick of the reference family, and, if `values`
+    has it, the static layer as a circle.
+    """
+    d = values
+    column = reference.column
+    has_static = "static_layer" in d
+    static_hover = (
+        f"<br>Layer {STATIC_LAYER}: {d['static_layer']:.3f}"
+        if has_static
+        else ""
+    )
+    hover = (
+        f"{heading}<br>"
+        f"{reference.name} {reference.span}: median {d['median']:.3f}, "
+        f"min {d['min']:.3f} ({column} {d[f'min_{column}']}), "
+        f"max {d['max']:.3f} ({column} {d[f'max_{column}']})"
+        f"{static_hover}<extra></extra>"
+    )
+    common = {"showlegend": False, "legendgroup": legendgroup}
+    fig.add_trace(
+        go.Scatter(
+            x=[x, x],
+            y=[d["min"], d["max"]],
+            mode="lines",
+            line={
+                "color": _rgba(color, REFERENCE_BAR_OPACITY),
+                "width": 8,
+            },
+            hoverinfo="skip",
+            **common,
+        ),
+        row=row,
+        col=col,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[x],
+            y=[d["median"]],
+            mode="markers",
+            marker={
+                "symbol": "line-ew",
+                "size": 14,
+                "line": {"color": color, "width": 2.5},
+            },
+            hovertemplate=hover,
+            **common,
+        ),
+        row=row,
+        col=col,
+    )
+    if not has_static:
+        return
+    fig.add_trace(
+        go.Scatter(
+            x=[x],
+            y=[d["static_layer"]],
+            mode="markers",
+            marker={
+                "symbol": "circle-open",
+                "size": 8,
+                "color": color,
+                "line": {"width": 2},
+            },
+            hovertemplate=hover,
+            **common,
+        ),
+        row=row,
+        col=col,
+    )
+
+
+def _add_reference_legend(
+    fig: go.Figure,
+    reference: Reference,
+    color: str,
+) -> None:
+    """Legend keys of the reference marks, whose traces have none."""
+    entries = [
+        (
+            f"{reference.name} {reference.span}: range",
+            {
+                "mode": "lines",
+                "line": {
+                    "color": _rgba(color, REFERENCE_BAR_OPACITY),
+                    "width": 8,
+                },
+            },
+        ),
+        (
+            f"{reference.name} {reference.span}: median",
+            {
+                "mode": "markers",
+                "marker": {
+                    "symbol": "line-ew",
+                    "size": 14,
+                    "line": {"color": color, "width": 2.5},
+                },
+            },
+        ),
+    ]
+    if "static_layer" in reference.values.columns:
+        entries.append(
+            (
+                f"{reference.name} layer {STATIC_LAYER}",
+                {
+                    "mode": "markers",
+                    "marker": {
+                        "symbol": "circle-open",
+                        "size": 8,
+                        "color": color,
+                        "line": {"width": 2},
+                    },
+                },
+            )
+        )
+    for name, style in entries:
+        fig.add_trace(
+            # A group of its own, for a horizontal legend
+            go.Scatter(
+                x=[None], y=[None], name=name, legendgroup=name, **style
+            ),
+            row=1,
+            col=1,
+        )
+
+
+def _set_reference_axis(
+    fig: go.Figure,
+    axis: XAxis,
+    reference: Reference,
+    num_cols: int,
+) -> None:
+    """Extend the x-axes by the reference slot and widen the figure for it."""
+    _, bars, end = _reference_slot(axis)
+    fig.update_xaxes(
+        tickvals=[*range(len(axis.values)), bars[1]],
+        ticktext=[*map(str, axis.values), reference.name],
+        range=[-0.3, end],
+    )
+    fig.update_layout(width=(300 + 15 * len(axis.values)) * num_cols + 140)
+
+
+def plot_sm_curves_with_reference(
+    curve_values: pl.DataFrame,
+    reference: Reference,
+    axis: XAxis,
+    num_epochs: int,
+    title_prefix: str,
+) -> go.Figure:
+    """The curves of `plot_sm_curves`, with a slot for the other model family
+    right of the last x value in every panel: it doesn't run over the same
+    x values, and one range bar per pair side by side keeps the pairs'
+    ranges, which overlap, apart.
+    """
+    fig = plot_sm_curves(
+        curve_values,
+        num_epochs,
+        axis,
+        title_prefix,
+        min_label_gap=REFERENCE_LABEL_GAP,
+    )
+    metrics = [m for m in SEPARATION_METRICS if m in set(curve_values["sm"])]
+    probe_sets = [
+        p for p in probe_set_order() if p in set(curve_values["probe_set"])
+    ]
+    separator, bars, _ = _reference_slot(axis)
+    for row, metric in enumerate(metrics, start=1):
+        for col, probe_set in enumerate(probe_sets, start=1):
+            fig.add_vline(
+                x=separator,
+                line={"color": GRID_COLOR, "width": 1},
+                row=row,
+                col=col,
+            )
+            panel = reference.values.filter(
+                (pl.col("sm") == metric) & (pl.col("probe_set") == probe_set)
+            )
+            for pair, x in zip(PAIRS, bars, strict=True):
+                rows = panel.filter(pl.col("pair") == pair).to_dicts()
+                if not rows:
+                    continue
+                _add_reference_marks(
+                    fig,
+                    row=row,
+                    col=col,
+                    x=x,
+                    reference=reference,
+                    values=rows[0],
+                    color=PAIR_COLORS[pair],
+                    heading=f"<b>{probe_set}</b> · {PAIR_LABELS[pair]}",
+                    legendgroup=pair,
+                )
+    # Neutral, as the keys apply to all pairs
+    _add_reference_legend(fig, reference, CHANCE_COLOR)
+    _set_reference_axis(fig, axis, reference, len(probe_sets))
+    fig.update_layout(
+        title={
+            "text": (
+                f"{title_prefix}Separation of word classes by "
+                f"{axis.title.lower()}, with {reference.name} for reference "
+                f"(epoch {num_epochs}; line: mean over seeds, band: min-max "
+                "over seeds; dashed: chance)"
+            ),
+            "font": {"size": 15},
+        },
+    )
+    return fig
+
+
+def plot_triangle_with_reference(
+    triangle_curve_values: pl.DataFrame,
+    reference: Reference,
+    axis: XAxis,
+    num_epochs: int,
+    title_prefix: str,
+) -> go.Figure:
+    """The curves of `plot_triangle`, with a slot for the other model family
+    right of the last x value in every panel.
+    """
+    fig = plot_triangle(triangle_curve_values, num_epochs, axis, title_prefix)
+    probe_sets = [
+        p
+        for p in probe_set_order()
+        if p in set(triangle_curve_values["probe_set"])
+    ]
+    separator, bars, end = _reference_slot(axis)
+    adj_color = ROLE_COLORS["ADJ"]
+    for row, quantity, label in (
+        (1, "t", "position"),
+        (2, "h", "distinctness"),
+    ):
+        for col, probe_set in enumerate(probe_sets, start=1):
+            fig.add_vline(
+                x=separator,
+                line={"color": GRID_COLOR, "width": 1},
+                row=row,
+                col=col,
+            )
+            rows = reference.values.filter(
+                (pl.col("quantity") == quantity)
+                & (pl.col("probe_set") == probe_set)
+            ).to_dicts()
+            _add_reference_marks(
+                fig,
+                row=row,
+                col=col,
+                x=bars[1],
+                reference=reference,
+                values=rows[0],
+                color=adj_color,
+                heading=f"<b>{probe_set}</b> · ADJ {label}",
+                legendgroup=None,
+            )
+    _add_reference_legend(fig, reference, adj_color)
+    _set_reference_axis(fig, axis, reference, len(probe_sets))
+    # Past the end of the axis, as the reference lines now reach it
+    fig.for_each_annotation(
+        lambda annotation: annotation.update(x=end),
+        selector=lambda annotation: annotation.text in ("NOUN", "VERB"),
+    )
+    fig.update_layout(
+        title={
+            "text": (
+                f"{title_prefix}Adjectives relative to nouns and verbs, with "
+                f"{reference.name} for reference (epoch {num_epochs}; from "
+                "energy distances averaged over subsamples; line: mean over "
+                "seeds, band: min-max over seeds)"
+            ),
+            "font": {"size": 15},
+        },
+        # With a legend, unlike `plot_triangle`
+        margin_t=130,
+        showlegend=True,
+    )
+    return fig
+
+
+def _write_if_needed(
+    fig: Callable[[], go.Figure],
+    stem: Path,
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    if overwrite or not Path(f"{stem}.html").exists():
+        _write(fig(), stem, verbose)
+
+
+def plot_combined_results(
+    corpus_size: int,
+    min_freq: int,
+    modernbert_num_epochs: int,
+    w2v_num_epochs: int,
+    subsample_size: int,
+    type_cap: int,
+    num_subsamples: int,
+    archs: list[str],
+    overwrite: bool,
+    verbose: bool,
+) -> None:
+    """Per word2vec architecture, the curves of each model family with a
+    summary of the other one for reference: of the metrics in
+    `COMBINED_METRICS`, and of the triangle quantities, which as ratios of
+    energy distances don't depend on their scale. The triangle figures leave
+    out the static layer, where these are ill-conditioned and not interpreted.
+    Also writes tables of the plotted values.
+    """
+    is_combined = pl.col("sm").is_in(COMBINED_METRICS)
+    sm_keys = ["lang", "probe_set", "pair", "sm"]
+    triangle_keys = ["lang", "probe_set", "quantity"]
+    setup = make_setup(
+        family="modernbert",
+        corpus_size=corpus_size,
+        min_freq=min_freq,
+        num_epochs=modernbert_num_epochs,
+        subsample_size=subsample_size,
+        type_cap=type_cap,
+        num_subsamples=num_subsamples,
+    )
+    results = load_results(setup, verbose)
+    seed_values = seed_level(results)
+    modernbert_curves = curves(
+        seed_values.filter(is_combined), epoch=modernbert_num_epochs
+    )
+    modernbert_triangle = triangle_curves(
+        triangle_seed_level(seed_values), epoch=modernbert_num_epochs
+    ).filter(pl.col("layer") != STATIC_LAYER)
+    modernbert_sm_reference = Reference(
+        values=modernbert_reference(modernbert_curves, keys=sm_keys),
+        name="ModernBERT",
+        span=f"layers above {STATIC_LAYER}",
+        column="layer",
+    )
+    modernbert_triangle_reference = Reference(
+        values=summarize_over(
+            _triangle_long(modernbert_triangle, x="layer"),
+            x="layer",
+            keys=triangle_keys,
+        ),
+        name="ModernBERT",
+        span=f"layers above {STATIC_LAYER}",
+        column="layer",
+    )
+    layers = layer_axis(results["layer"].n_unique())
+    contextual_layers = XAxis(
+        column="layer",
+        title="Layer",
+        values=tuple(v for v in layers.values if v != STATIC_LAYER),
+        labelled=True,
+    )
+
+    w2v_dir = Path(W2V_VS_MODERNBERT_DIR)
+    modernbert_dir = Path(MODERNBERT_VS_W2V_DIR)
+    w2v_dir.mkdir(parents=True, exist_ok=True)
+    modernbert_dir.mkdir(parents=True, exist_ok=True)
+    modernbert_sm_reference.values.write_csv(
+        w2v_dir / "modernbert_reference.csv"
+    )
+    modernbert_triangle_reference.values.write_csv(
+        w2v_dir / "modernbert_triangle_reference.csv"
+    )
+    modernbert_curves.write_csv(modernbert_dir / "sm_curves_modernbert.csv")
+    modernbert_triangle.write_csv(
+        modernbert_dir / "triangle_curves_modernbert.csv"
+    )
+
+    for arch in archs:
+        setups = {
+            window: make_setup(
+                family="word2vec",
+                corpus_size=corpus_size,
+                min_freq=min_freq,
+                num_epochs=w2v_num_epochs,
+                subsample_size=subsample_size,
+                type_cap=type_cap,
+                num_subsamples=num_subsamples,
+                arch=arch,
+                window=window,
+            )
+            for window in WINDOW_AXIS.values
+        }
+        w2v_name = f"word2vec {W2V_ARCH_LABELS[arch]}"
+        seed_values = seed_level(
+            load_w2v_results(setups, verbose), x=WINDOW_AXIS.column
+        )
+        w2v_curves = curves(
+            seed_values.filter(is_combined),
+            epoch=w2v_num_epochs,
+            x=WINDOW_AXIS.column,
+        )
+        w2v_triangle = triangle_curves(
+            triangle_seed_level(seed_values, x=WINDOW_AXIS.column),
+            epoch=w2v_num_epochs,
+            x=WINDOW_AXIS.column,
+        )
+        w2v_sm_reference = Reference(
+            values=summarize_over(
+                w2v_curves, x=WINDOW_AXIS.column, keys=sm_keys
+            ),
+            name=w2v_name,
+            span="windows",
+            column=WINDOW_AXIS.column,
+        )
+        w2v_triangle_reference = Reference(
+            values=summarize_over(
+                _triangle_long(w2v_triangle, x=WINDOW_AXIS.column),
+                x=WINDOW_AXIS.column,
+                keys=triangle_keys,
+            ),
+            name=w2v_name,
+            span="windows",
+            column=WINDOW_AXIS.column,
+        )
+        for ours, theirs, keys in (
+            (w2v_sm_reference, modernbert_sm_reference, sm_keys),
+            (
+                w2v_triangle_reference,
+                modernbert_triangle_reference,
+                triangle_keys,
+            ),
+        ):
+            if not ours.values[keys].equals(theirs.values[keys]):
+                raise ValueError(
+                    f"{w2v_name} and ModernBERT results cover different "
+                    "probe sets, pairs, metrics or quantities"
+                )
+
+        w2v_curves.write_csv(w2v_dir / f"sm_curves_{arch}.csv")
+        w2v_triangle.write_csv(w2v_dir / f"triangle_curves_{arch}.csv")
+        w2v_sm_reference.values.write_csv(
+            modernbert_dir / f"{arch}_reference.csv"
+        )
+        w2v_triangle_reference.values.write_csv(
+            modernbert_dir / f"{arch}_triangle_reference.csv"
+        )
+        w2v_prefix = f"{w2v_name} · "
+        for fig, stem in (
+            (
+                lambda: plot_sm_curves_with_reference(
+                    w2v_curves,
+                    modernbert_sm_reference,
+                    WINDOW_AXIS,
+                    w2v_num_epochs,
+                    w2v_prefix,
+                ),
+                w2v_dir / f"sm_curves_{arch}_with_modernbert",
+            ),
+            (
+                lambda: plot_triangle_with_reference(
+                    w2v_triangle,
+                    modernbert_triangle_reference,
+                    WINDOW_AXIS,
+                    w2v_num_epochs,
+                    w2v_prefix,
+                ),
+                w2v_dir / f"triangle_{arch}_with_modernbert",
+            ),
+            (
+                lambda: plot_sm_curves_with_reference(
+                    modernbert_curves,
+                    w2v_sm_reference,
+                    layers,
+                    modernbert_num_epochs,
+                    "ModernBERT · ",
+                ),
+                modernbert_dir / f"sm_curves_modernbert_with_{arch}",
+            ),
+            (
+                lambda: plot_triangle_with_reference(
+                    modernbert_triangle,
+                    w2v_triangle_reference,
+                    contextual_layers,
+                    modernbert_num_epochs,
+                    "ModernBERT · ",
+                ),
+                modernbert_dir / f"triangle_modernbert_with_{arch}",
+            ),
+        ):
+            _write_if_needed(fig, stem, overwrite, verbose)

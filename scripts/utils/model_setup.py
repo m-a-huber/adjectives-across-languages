@@ -122,9 +122,7 @@ def make_setup(
     """
     if num_epochs is None:
         num_epochs = (
-            W2V_NUM_EPOCHS
-            if family == "word2vec"
-            else MODERNBERT_NUM_EPOCHS
+            W2V_NUM_EPOCHS if family == "word2vec" else MODERNBERT_NUM_EPOCHS
         )
     return ModelSetup(
         family=family,

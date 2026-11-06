@@ -172,7 +172,7 @@ class SparseModernBertForMaskedLM(ModernBertForMaskedLM):
     model are identical to those of `ModernBertForMaskedLM`.
     """
 
-    def forward(  # ty: ignore[invalid-mutable-override]
+    def forward(
         self,
         input_ids: torch.Tensor | None = None,
         attention_mask: torch.Tensor | None = None,
@@ -382,9 +382,7 @@ def train_model(
                 # Epochs at or beyond the last one would duplicate the
                 # final model
                 epochs=tuple(
-                    e
-                    for e in MODERNBERT_ROBUSTNESS_EPOCHS
-                    if e < num_epochs
+                    e for e in MODERNBERT_ROBUSTNESS_EPOCHS if e < num_epochs
                 ),
                 model_dir=model_dir,
                 tokenizer=tokenizer,

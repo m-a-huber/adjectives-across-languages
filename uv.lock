@@ -51,6 +51,70 @@ wheels = [
 ]
 
 [[package]]
+name = "adjectives-across-languages"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "abclf" },
+    { name = "accelerate" },
+    { name = "conllu" },
+    { name = "datasets" },
+    { name = "flash-attn" },
+    { name = "ftfy" },
+    { name = "gensim" },
+    { name = "gudhi" },
+    { name = "hanlp" },
+    { name = "hanzidentifier" },
+    { name = "kaleido" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "plotly" },
+    { name = "polars" },
+    { name = "scikit-learn" },
+    { name = "stanza" },
+    { name = "tensorboard" },
+    { name = "tokenizers" },
+    { name = "torch" },
+    { name = "tqdm" },
+    { name = "transformers" },
+    { name = "umap-learn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "jupyter" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "abclf", specifier = ">=1.0.1" },
+    { name = "accelerate", specifier = ">=1.10.1" },
+    { name = "conllu", specifier = ">=6.0.0" },
+    { name = "datasets", specifier = ">=3.2.0" },
+    { name = "flash-attn", specifier = "==2.8.3.post1+cu.12.8.torch.2.8", index = "https://wheels.astral.sh/simple/cu128/" },
+    { name = "ftfy", specifier = ">=6.3.1" },
+    { name = "gensim", specifier = ">=4.4.0" },
+    { name = "gudhi", specifier = ">=3.13.0" },
+    { name = "hanlp", specifier = ">=2.1.5" },
+    { name = "hanzidentifier", specifier = ">=1.3.0" },
+    { name = "kaleido", specifier = ">=1.1.0" },
+    { name = "numpy", specifier = ">=2.1.3" },
+    { name = "plotly", specifier = ">=6.3.0" },
+    { name = "polars", specifier = ">=1.42.1" },
+    { name = "scikit-learn", specifier = ">=1.6.1" },
+    { name = "stanza", specifier = ">=1.14.0" },
+    { name = "tensorboard", specifier = ">=2.21.0" },
+    { name = "tokenizers", specifier = ">=0.21.0" },
+    { name = "torch", specifier = "==2.8.*" },
+    { name = "tqdm", specifier = ">=4.67.1" },
+    { name = "transformers", specifier = ">=4.48.3" },
+    { name = "umap-learn", specifier = ">=0.5.9.post2" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "jupyter", specifier = ">=1.1.1" }]
+
+[[package]]
 name = "aiohappyeyeballs"
 version = "2.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2867,70 +2931,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c4/2d/346e946d4951f37eca1e4f55be0f0174c52cd70720f84029b02f296f4a38/propcache-0.4.1-cp314-cp314t-win_arm64.whl", hash = "sha256:ecef2343af4cc68e05131e45024ba34f6095821988a9d0a02aa7c73fcc448aa9", size = 40428, upload-time = "2025-10-08T19:48:35.441Z" },
     { url = "https://files.pythonhosted.org/packages/5b/5a/bc7b4a4ef808fa59a816c17b20c4bef6884daebbdf627ff2a161da67da19/propcache-0.4.1-py3-none-any.whl", hash = "sha256:af2a6052aeb6cf17d3e46ee169099044fd8224cbaf75c76a2ef596e8163e2237", size = 13305, upload-time = "2025-10-08T19:49:00.792Z" },
 ]
-
-[[package]]
-name = "proposal-2-0"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "abclf" },
-    { name = "accelerate" },
-    { name = "conllu" },
-    { name = "datasets" },
-    { name = "flash-attn" },
-    { name = "ftfy" },
-    { name = "gensim" },
-    { name = "gudhi" },
-    { name = "hanlp" },
-    { name = "hanzidentifier" },
-    { name = "kaleido" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "plotly" },
-    { name = "polars" },
-    { name = "scikit-learn" },
-    { name = "stanza" },
-    { name = "tensorboard" },
-    { name = "tokenizers" },
-    { name = "torch" },
-    { name = "tqdm" },
-    { name = "transformers" },
-    { name = "umap-learn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "jupyter" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "abclf", specifier = ">=1.0.1" },
-    { name = "accelerate", specifier = ">=1.10.1" },
-    { name = "conllu", specifier = ">=6.0.0" },
-    { name = "datasets", specifier = ">=3.2.0" },
-    { name = "flash-attn", specifier = "==2.8.3.post1+cu.12.8.torch.2.8", index = "https://wheels.astral.sh/simple/cu128/" },
-    { name = "ftfy", specifier = ">=6.3.1" },
-    { name = "gensim", specifier = ">=4.4.0" },
-    { name = "gudhi", specifier = ">=3.13.0" },
-    { name = "hanlp", specifier = ">=2.1.5" },
-    { name = "hanzidentifier", specifier = ">=1.3.0" },
-    { name = "kaleido", specifier = ">=1.1.0" },
-    { name = "numpy", specifier = ">=2.1.3" },
-    { name = "plotly", specifier = ">=6.3.0" },
-    { name = "polars", specifier = ">=1.42.1" },
-    { name = "scikit-learn", specifier = ">=1.6.1" },
-    { name = "stanza", specifier = ">=1.14.0" },
-    { name = "tensorboard", specifier = ">=2.21.0" },
-    { name = "tokenizers", specifier = ">=0.21.0" },
-    { name = "torch", specifier = "==2.8.*" },
-    { name = "tqdm", specifier = ">=4.67.1" },
-    { name = "transformers", specifier = ">=4.48.3" },
-    { name = "umap-learn", specifier = ">=0.5.9.post2" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "jupyter", specifier = ">=1.1.1" }]
 
 [[package]]
 name = "protobuf"

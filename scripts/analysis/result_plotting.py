@@ -6,6 +6,8 @@ import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 from plotly.subplots import make_subplots
+from pypdf import PdfWriter
+from pypdf.generic import NameObject
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 from tqdm import tqdm
@@ -357,6 +359,26 @@ def _style(
         annotation.font = {"color": TEXT_PRIMARY, "size": 14}
 
 
+def _untag_pdf(
+    path: Path,
+) -> None:
+    """Remove the accessibility tags (structure tree) that Kaleido's
+    Chromium backend adds to PDFs. dvipdfmx (used by XeLaTeX) can't embed
+    them and warns "PDF file is tagged... Ignoring tags." for every figure.
+    """
+    writer = PdfWriter(clone_from=path)
+    root = writer.root_object
+    for key in ("/StructTreeRoot", "/MarkInfo"):
+        root.pop(NameObject(key), None)
+    for page in writer.pages:
+        page.pop(NameObject("/StructParents"), None)
+    # Drop the now unreferenced structure elements
+    writer.compress_identical_objects(
+        remove_duplicates=False, remove_unreferenced=True
+    )
+    writer.write(path)
+
+
 def _write(
     fig: go.Figure,
     path_stem: Path,
@@ -366,6 +388,8 @@ def _write(
     fig.write_html(f"{path_stem}.html", include_plotlyjs="cdn")
     for fmt in STATIC_FORMATS:
         fig.write_image(f"{path_stem}.{fmt}", scale=2 if fmt == "png" else 1)
+        if fmt == "pdf":
+            _untag_pdf(Path(f"{path_stem}.pdf"))
     if verbose:
         tqdm.write(
             f"Saved {path_stem.name} "
@@ -1789,3 +1813,176 @@ def plot_combined_results(
             ),
         ):
             _write_if_needed(fig, stem, overwrite, verbose)
+
+
+# The triangle map: per model family, the vertex of ADJ in the triangle with
+# NOUN at (0, 0) and VERB at (1, 0), at the medians of t and h over layers or
+# windows, with their ranges as error bars
+TRIANGLE_MAP_COLORS = {
+    probe_set: "#{:02x}{:02x}{:02x}".format(*cs_wong.dictionary[name])
+    for probe_set, name in (
+        ("en", "blue"),
+        ("eu", "bluish_green"),
+        ("zh_JJ+VA", "reddish_purple"),
+        ("zh_JJ", "orange"),
+        ("zh_VA", "vermillion"),
+    )
+}
+TRIANGLE_MAP_SYMBOLS = {
+    "en": "circle",
+    "eu": "square",
+    "zh_JJ+VA": "diamond",
+    "zh_JJ": "triangle-up",
+    "zh_VA": "triangle-down",
+}
+TRIANGLE_MAP_LABELS = {
+    "en": "English",
+    "eu": "Basque",
+    "zh_JJ+VA": "Chinese (JJ+VA)",
+    "zh_JJ": "Chinese (JJ)",
+    "zh_VA": "Chinese (VA)",
+}
+TRIANGLE_MAP_T_RANGE = (-0.1, 1.1)
+TRIANGLE_MAP_H_RANGE = (0.0, 1.55)
+
+
+def plot_triangle_map(
+    references: dict[str, pl.DataFrame],
+) -> go.Figure:
+    """One panel per model family (keys of `references`, in order), each
+    with one point per probe set at the medians of t and h and error bars
+    spanning their minima and maxima. `references` holds tables from
+    `summarize_over` of `_triangle_long`. The panels share their axes and
+    have an equal aspect ratio, so that the triangle is not distorted.
+    """
+    names = list(references)
+    probe_sets = probe_set_order()
+    fig = make_subplots(
+        rows=1,
+        cols=len(names),
+        subplot_titles=names,
+        horizontal_spacing=0.04,
+        shared_yaxes=True,
+    )
+    for col, name in enumerate(names, start=1):
+        values = references[name]
+        x_axis = "x" if col == 1 else f"x{col}"
+        fig.add_trace(
+            go.Scatter(
+                x=[0.0, 1.0],
+                y=[0.0, 0.0],
+                mode="lines+markers",
+                line={"color": TEXT_PRIMARY, "width": 2},
+                marker={"color": TEXT_PRIMARY, "size": 8},
+                showlegend=False,
+                hoverinfo="skip",
+            ),
+            row=1,
+            col=col,
+        )
+        fig.add_shape(
+            type="line",
+            x0=0.5,
+            x1=0.5,
+            y0=TRIANGLE_MAP_H_RANGE[0],
+            y1=TRIANGLE_MAP_H_RANGE[1],
+            line={"color": CHANCE_COLOR, "width": 1, "dash": "dash"},
+            row=1,
+            col=col,
+        )
+        for probe_set in probe_sets:
+            stats = {}
+            for quantity in ("t", "h"):
+                rows = values.filter(
+                    (pl.col("probe_set") == probe_set)
+                    & (pl.col("quantity") == quantity)
+                )
+                if rows.height != 1:
+                    raise ValueError(
+                        f"{name}: expected one row for {probe_set}, "
+                        f"{quantity}, got {rows.height}"
+                    )
+                stats[quantity] = rows.row(0, named=True)
+            t, h = stats["t"], stats["h"]
+            color = TRIANGLE_MAP_COLORS[probe_set]
+            fig.add_trace(
+                go.Scatter(
+                    x=[t["median"]],
+                    y=[h["median"]],
+                    mode="markers",
+                    marker={
+                        "color": color,
+                        "symbol": TRIANGLE_MAP_SYMBOLS[probe_set],
+                        "size": 10,
+                    },
+                    error_x={
+                        "type": "data",
+                        "symmetric": False,
+                        "array": [t["max"] - t["median"]],
+                        "arrayminus": [t["median"] - t["min"]],
+                        "color": color,
+                        "thickness": 1.5,
+                        "width": 3,
+                    },
+                    error_y={
+                        "type": "data",
+                        "symmetric": False,
+                        "array": [h["max"] - h["median"]],
+                        "arrayminus": [h["median"] - h["min"]],
+                        "color": color,
+                        "thickness": 1.5,
+                        "width": 3,
+                    },
+                    name=TRIANGLE_MAP_LABELS[probe_set],
+                    legendgroup=probe_set,
+                    showlegend=col == 1,
+                    hovertemplate=(
+                        f"{name} · {TRIANGLE_MAP_LABELS[probe_set]}<br>"
+                        f"t: median {t['median']:.3f} "
+                        f"[{t['min']:.3f}, {t['max']:.3f}]<br>"
+                        f"h: median {h['median']:.3f} "
+                        f"[{h['min']:.3f}, {h['max']:.3f}]<extra></extra>"
+                    ),
+                ),
+                row=1,
+                col=col,
+            )
+        fig.update_xaxes(
+            range=TRIANGLE_MAP_T_RANGE,
+            # NOUN and VERB sit at t = 0 and t = 1
+            tickvals=[0, 0.25, 0.5, 0.75, 1],
+            ticktext=["<b>N</b>", "0.25", "0.5", "0.75", "<b>V</b>"],
+            title_text="Position t",
+            row=1,
+            col=col,
+        )
+        fig.update_yaxes(
+            range=TRIANGLE_MAP_H_RANGE,
+            scaleanchor=x_axis,
+            scaleratio=1,
+            row=1,
+            col=col,
+        )
+    fig.update_yaxes(title_text="Distinctness h", row=1, col=1)
+    # Sized for the full text width of the paper, hence the larger fonts
+    width, height = 900, 480
+    _style(fig, width=width, height=height)
+    fig.update_layout(font={"size": 16})
+    fig.update_xaxes(tickfont={"size": 15}, title_font={"size": 17})
+    fig.update_yaxes(tickfont={"size": 15}, title_font={"size": 17})
+    for annotation in fig.layout.annotations:
+        annotation.font = {"color": TEXT_PRIMARY, "size": 17}
+    fig.update_layout(
+        margin={"l": 70, "r": 15, "t": 40, "b": 100},
+        legend={
+            "orientation": "h",
+            "xref": "paper",
+            "x": 0.5,
+            "xanchor": "center",
+            "yref": "paper",
+            "y": -0.24,
+            "yanchor": "top",
+            "font": {"color": TEXT_PRIMARY, "size": 16},
+        },
+    )
+    return fig

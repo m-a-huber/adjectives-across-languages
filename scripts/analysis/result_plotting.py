@@ -1843,7 +1843,8 @@ TRIANGLE_MAP_LABELS = {
     "zh_VA": "Chinese (VA)",
 }
 TRIANGLE_MAP_T_RANGE = (-0.1, 1.1)
-TRIANGLE_MAP_H_RANGE = (0.0, 1.55)
+# Starts below 0 so that the markers of NOUN and VERB at h = 0 are not cut off
+TRIANGLE_MAP_H_RANGE = (-0.06, 1.55)
 
 
 def plot_triangle_map(

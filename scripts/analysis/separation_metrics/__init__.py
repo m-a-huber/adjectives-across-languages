@@ -6,6 +6,7 @@
 
 from scripts.analysis.separation_metrics import (
     energy_distance,
+    kmeans_agreement,
     knn_purity,
     linear_separability,
 )
@@ -17,6 +18,7 @@ SEPARATION_METRICS: dict[str, SeparationMetric] = {  # ruff: ignore[non-empty-in
         linear_separability.SMETRIC,
         knn_purity.SMETRIC,
         energy_distance.SMETRIC,
+        kmeans_agreement.SMETRIC,
     )
 }
 

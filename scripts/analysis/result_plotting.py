@@ -379,7 +379,7 @@ def _untag_pdf(
     writer.write(path)
 
 
-def _write(
+def write(
     fig: go.Figure,
     path_stem: Path,
     verbose: bool,
@@ -1065,7 +1065,7 @@ def _plot_all(
 
     stem = figure_dir / "sm_curves"
     if overwrite or not Path(f"{stem}.html").exists():
-        _write(
+        write(
             plot_sm_curves(curve_values, num_epochs, axis, title_prefix),
             stem,
             verbose,
@@ -1080,7 +1080,7 @@ def _plot_all(
         triangle_curve_values.write_csv(figure_dir / "triangle_curves.csv")
         stem = figure_dir / "triangle"
         if overwrite or not Path(f"{stem}.html").exists():
-            _write(
+            write(
                 plot_triangle(
                     triangle_curve_values, num_epochs, axis, title_prefix
                 ),
@@ -1089,7 +1089,7 @@ def _plot_all(
             )
     stem = figure_dir / f"robustness_seed_{ROBUSTNESS_SEED}"
     if overwrite or not Path(f"{stem}.html").exists():
-        _write(
+        write(
             plot_robustness(
                 seed_values,
                 ROBUSTNESS_SEED,
@@ -1121,7 +1121,7 @@ def _plot_all(
             axis=axis,
             title_prefix=title_prefix,
         )
-        _write(fig, stem, verbose)
+        write(fig, stem, verbose)
 
 
 def plot_results(
@@ -1612,14 +1612,14 @@ def plot_triangle_with_reference(
     return fig
 
 
-def _write_if_needed(
+def write_if_needed(
     fig: Callable[[], go.Figure],
     stem: Path,
     overwrite: bool,
     verbose: bool,
 ) -> None:
     if overwrite or not Path(f"{stem}.html").exists():
-        _write(fig(), stem, verbose)
+        write(fig(), stem, verbose)
 
 
 def plot_combined_results(
@@ -1812,7 +1812,7 @@ def plot_combined_results(
                 modernbert_dir / f"triangle_modernbert_with_{arch}",
             ),
         ):
-            _write_if_needed(fig, stem, overwrite, verbose)
+            write_if_needed(fig, stem, overwrite, verbose)
 
 
 # The triangle map: per model family, the vertex of ADJ in the triangle with

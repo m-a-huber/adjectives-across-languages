@@ -9,7 +9,7 @@ def admissible_neighbours(
     data: PairData,
     num_neighbours: int,
 ) -> np.ndarray:
-    """Indices (2N × k, unordered within a row) of each token's k nearest
+    """Indices (2N x k, unordered within a row) of each token's k nearest
     neighbours (chordal distance) among the pair's tokens, excluding tokens
     of the same word type (including the token itself) and from the same
     sentence.

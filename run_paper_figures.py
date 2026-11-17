@@ -16,23 +16,28 @@ from config import (
 from scripts.analysis.result_plotting import (
     COMBINED_METRICS,
     WINDOW_AXIS,
-    _write,
     get_figure_dir,
     get_w2v_figure_dir,
     layer_axis,
     plot_sm_curves,
     plot_triangle,
+    write,
 )
 
 PAPER_FIGURE_DIR = Path("outfiles_figures_paper")
+
+# The unsupervised metric of the clustering check, plotted in a figure of its
+# own so that it is not read on the same scale as the supervised metrics
+CLUSTERING_METRIC = "spectral_ari"
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
         description=(
             "Write the per-layer and per-window figures for the paper: the "
-            "kNN-purity and linear-separability curves and the triangle "
-            "quantities of each model family, without figure titles (these "
+            "kNN-purity and linear-separability curves, the spectral-"
+            "clustering ARI curves and the triangle quantities of each model "
+            "family, without figure titles (these "
             "go into the captions). Reads the tables written by "
             "run_result_plotting.py"
         )
@@ -79,7 +84,9 @@ def main(args):
     }
     families = {
         "modernbert": (
-            get_figure_dir(num_epochs=MODERNBERT_NUM_EPOCHS, **analysis_params),
+            get_figure_dir(
+                num_epochs=MODERNBERT_NUM_EPOCHS, **analysis_params
+            ),
             MODERNBERT_NUM_EPOCHS,
             None,
         ),
@@ -95,20 +102,31 @@ def main(args):
         },
     }
     for family, (figure_dir, num_epochs, axis) in families.items():
-        sm_curves = pl.read_csv(Path(figure_dir) / "sm_curves.csv").filter(
-            pl.col("sm").is_in(COMBINED_METRICS)
-        )
+        all_curves = pl.read_csv(Path(figure_dir) / "sm_curves.csv")
+        sm_curves = all_curves.filter(pl.col("sm").is_in(COMBINED_METRICS))
+        ari_curves = all_curves.filter(pl.col("sm") == CLUSTERING_METRIC)
         triangle_curves = pl.read_csv(Path(figure_dir) / "triangle_curves.csv")
         if axis is None:
             axis = layer_axis(sm_curves["layer"].n_unique())
-        _write(
-            _untitled(plot_sm_curves(
+        write(
+            _untitled(
+                plot_sm_curves(
                     sm_curves, num_epochs, axis, min_label_gap=0.045
-                )),
+                )
+            ),
             PAPER_FIGURE_DIR / f"sm_curves_{family}",
             args.verbose,
         )
-        _write(
+        write(
+            _untitled(
+                plot_sm_curves(
+                    ari_curves, num_epochs, axis, min_label_gap=0.045
+                )
+            ),
+            PAPER_FIGURE_DIR / f"ari_curves_{family}",
+            args.verbose,
+        )
+        write(
             _untitled(plot_triangle(triangle_curves, num_epochs, axis)),
             PAPER_FIGURE_DIR / f"triangle_{family}",
             args.verbose,

@@ -6,8 +6,8 @@ import polars as pl
 from config import MODERNBERT_VS_W2V_DIR, W2V_VS_MODERNBERT_DIR
 from scripts.analysis.result_plotting import (
     W2V_ARCH_LABELS,
-    _write,
     plot_triangle_map,
+    write,
 )
 
 
@@ -31,7 +31,7 @@ def parse_args():
 
 def main(args):
     references = {
-        "ModernBERT (layers 1–8)": pl.read_csv(
+        "ModernBERT (layers 1–8)": pl.read_csv(  # ruff: ignore[ambiguous-unicode-character-string]
             Path(W2V_VS_MODERNBERT_DIR) / "modernbert_triangle_reference.csv"
         ),
         **{
@@ -41,7 +41,7 @@ def main(args):
             for arch, label in W2V_ARCH_LABELS.items()
         },
     }
-    _write(
+    write(
         plot_triangle_map(references),
         Path(MODERNBERT_VS_W2V_DIR).parent / "triangle_map",
         args.verbose,

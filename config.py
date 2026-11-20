@@ -60,6 +60,15 @@ SUBSAMPLE_SIZE: int = 300
 TYPE_CAP: int = 3
 NUM_SUBSAMPLES: int = 50
 
+# Permutation tests against chance: number of permutations of the word
+# types' class labels (the smallest attainable p-value is 1 / (B + 1)), and
+# number of subsamples per seed on which each permutation is evaluated (the
+# tested statistic is the summary value of the tables, restricted to the
+# first this many of the NUM_SUBSAMPLES subsamples)
+PERMUTATION_OUT_DIR: str = "outfiles_permutation_tests"
+NUM_PERMUTATIONS: int = 99
+PERMUTATION_NUM_SUBSAMPLES: int = 1
+
 ADMISSIBLE_LANGS: tuple[str, ...] = ("en", "eu", "zh")
 
 ADMISSIBLE_YEARS: dict[str, tuple[str, ...]] = {

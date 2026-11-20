@@ -1828,6 +1828,10 @@ TRIANGLE_MAP_COLORS = {
         ("zh_VA", "vermillion"),
     )
 }
+# The sides from the lowest ADJ vertex to NOUN and VERB, kept faint so as not
+# to compete with the markers
+TRIANGLE_MAP_SIDE_COLOR = TEXT_SECONDARY
+TRIANGLE_MAP_SIDE_OPACITY = 0.5
 TRIANGLE_MAP_SYMBOLS = {
     "en": "circle",
     "eu": "square",
@@ -1891,8 +1895,9 @@ def plot_triangle_map(
             row=1,
             col=col,
         )
+        stats = {}
         for probe_set in probe_sets:
-            stats = {}
+            stats[probe_set] = {}
             for quantity in ("t", "h"):
                 rows = values.filter(
                     (pl.col("probe_set") == probe_set)
@@ -1903,8 +1908,27 @@ def plot_triangle_map(
                         f"{name}: expected one row for {probe_set}, "
                         f"{quantity}, got {rows.height}"
                     )
-                stats[quantity] = rows.row(0, named=True)
-            t, h = stats["t"], stats["h"]
+                stats[probe_set][quantity] = rows.row(0, named=True)
+        # Faint sides from the lowest ADJ vertex to NOUN and VERB, completing
+        # its triangle as an illustration (the other vertices' triangles are
+        # left out to avoid clutter); added before all markers so that they
+        # lie beneath them
+        lowest = min(probe_sets, key=lambda ps: stats[ps]["h"]["median"])
+        fig.add_trace(
+            go.Scatter(
+                x=[0.0, stats[lowest]["t"]["median"], 1.0],
+                y=[0.0, stats[lowest]["h"]["median"], 0.0],
+                mode="lines",
+                line={"color": TRIANGLE_MAP_SIDE_COLOR, "width": 1.5},
+                opacity=TRIANGLE_MAP_SIDE_OPACITY,
+                showlegend=False,
+                hoverinfo="skip",
+            ),
+            row=1,
+            col=col,
+        )
+        for probe_set in probe_sets:
+            t, h = stats[probe_set]["t"], stats[probe_set]["h"]
             color = TRIANGLE_MAP_COLORS[probe_set]
             fig.add_trace(
                 go.Scatter(

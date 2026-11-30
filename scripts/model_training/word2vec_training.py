@@ -1,4 +1,4 @@
-"""word2vec models trained on the same corpora as the ModernBERT models, as a
+"""word2vec models trained on the same corpora as the modernBERT models, as a
 static, purely distributional reference.
 
 SGNS is trained with gensim, CBOW with the vendored kōan (third_party/koan,
@@ -13,10 +13,10 @@ decaying learning rate and lock-free multithreading.
 
 The input is the full training corpus, one paragraph per line, normalized and
 pre-tokenized by the language's tokenizer, with out-of-vocabulary words
-replaced by [UNK] (as in ModernBERT's input, so context windows don't
+replaced by [UNK] (as in modernBERT's input, so context windows don't
 silently span removed words). Its word counts are therefore those the
 tokenizer's vocabulary was built from, and min_count = min_freq reproduces
-that vocabulary exactly (checked before training). ModernBERT trains on a
+that vocabulary exactly (checked before training). modernBERT trains on a
 99.5 % split of the same paragraphs, truncated to 510 words.
 """
 
@@ -48,7 +48,7 @@ ARCHITECTURES = ("sgns", "cbow")
 IMPLEMENTATIONS = {"sgns": "gensim", "cbow": "koan"}
 KOAN_COMMIT = "c22fccdd6f359b5e7f4889b9969486ed27f76894"
 
-# Same dimension as ModernBERT's hidden states, so that the dimension-
+# Same dimension as modernBERT's hidden states, so that the dimension-
 # sensitive separation metrics are comparable
 VECTOR_SIZE = HIDDEN_SIZE
 NEGATIVE = 5

@@ -65,8 +65,11 @@ PAIR_COLORS = {
     "AV": SERIES_COLORS[2],
     "NV": SERIES_COLORS[0],
 }
+# Abbreviations of the word classes in figure labels, as in the paper
+ROLE_ABBREVIATIONS = {"ADJ": "A", "NOUN": "N", "VERB": "V"}
 PAIR_LABELS = {
-    pair: f"{role_a} vs {role_b}" for pair, (role_a, role_b) in PAIRS.items()
+    pair: f"{ROLE_ABBREVIATIONS[role_a]}–{ROLE_ABBREVIATIONS[role_b]}"  # ruff: ignore[ambiguous-unicode-character-string]
+    for pair, (role_a, role_b) in PAIRS.items()
 }
 ROLE_COLORS = {
     "NOUN": SERIES_COLORS[0],
@@ -87,7 +90,7 @@ Y_RANGE_BUFFER = 0.03
 
 W2V_ARCH_LABELS = {"sgns": "SGNS", "cbow": "CBOW"}
 
-# Metrics comparable across word2vec and ModernBERT (not the energy distance)
+# Metrics comparable across word2vec and modernBERT (not the energy distance)
 COMBINED_METRICS = ("knn_purity", "linsep")
 # The embedding output: a static lookup per word type, unlike the layers above
 STATIC_LAYER = 0
@@ -107,7 +110,7 @@ REFERENCE_LABEL_GAP = 0.03
 
 @dataclass(frozen=True)
 class XAxis:
-    """What the curves run over: the layers of the ModernBERT models, or the
+    """What the curves run over: the layers of the modernBERT models, or the
     window sizes of the word2vec models of one architecture. Values are
     plotted at the evenly spaced positions 0, 1, ...
     """
@@ -400,15 +403,19 @@ def write(
 def _spread(
     labels: list[tuple[float, str, int]],
     min_gap: float,
+    floor: float | None = None,
 ) -> list[tuple[float, str, int]]:
     """Nudge label y-positions apart so neighbouring labels are at least
-    `min_gap` apart, keeping their order and staying centred on the data.
+    `min_gap` apart, keeping their order and staying centred on the data,
+    but not below `floor` (if given), so that no label leaves the plot.
     """
     labels = sorted(labels)
     ys = [y for y, _, _ in labels]
     for i in range(1, len(ys)):
         ys[i] = max(ys[i], ys[i - 1] + min_gap)
     shift = (sum(y for y, _, _ in labels) - sum(ys)) / len(ys)
+    if floor is not None:
+        shift = max(shift, floor - ys[0])
     return [(y + shift, pair, x) for y, (_, pair, x) in zip(ys, labels)]
 
 
@@ -593,11 +600,12 @@ def plot_sm_curves(
             - metric_values["min"].to_numpy().min()
         )
         min_gap = 0.06 * span if min_label_gap is None else min_label_gap
-        for y, pair, x in _spread(labels, min_gap=min_gap):
+        floor = metric_values["min"].to_numpy().min()
+        for y, pair, x in _spread(labels, min_gap=min_gap, floor=floor):
             fig.add_annotation(
                 x=x,
                 y=y,
-                text=pair,
+                text=PAIR_LABELS[pair],
                 showarrow=False,
                 xanchor="left",
                 xshift=8,
@@ -835,7 +843,7 @@ def plot_triangle(
                 name=label,
                 show_legend=False,
                 hover=(
-                    f"<b>{probe_set}</b> · ADJ {label}<br>"
+                    f"<b>{probe_set}</b> · A {label}<br>"
                     f"{axis.hover()}: %{{y:.3f}}<br>"
                     "Seed range %{customdata[0]:.3f}-%{customdata[1]:.3f}"
                     "<extra></extra>"
@@ -856,7 +864,7 @@ def plot_triangle(
             col=col,
         )
     # Name the ends of the noun-verb axis next to the last column
-    for y, text in ((0.0, "NOUN"), (1.0, "VERB")):
+    for y, text in ((0.0, "N"), (1.0, "V")):
         fig.add_annotation(
             x=len(axis.values) - 1,
             y=y,
@@ -868,8 +876,12 @@ def plot_triangle(
             row=1,
             col=len(probe_sets),
         )
-    fig.update_yaxes(title_text="Position of ADJ on N-V axis", row=1, col=1)
-    fig.update_yaxes(title_text="Distinctness of ADJ", row=2, col=1)
+    fig.update_yaxes(
+        title_text="Position of A on N–V axis",  # ruff: ignore[ambiguous-unicode-character-string]
+        row=1,
+        col=1,
+    )
+    fig.update_yaxes(title_text="Distinctness of A", row=2, col=1)
     for col in range(1, len(probe_sets) + 1):
         fig.update_xaxes(title_text=axis.title, row=2, col=col)
     _set_x_ticks(fig, axis)
@@ -1138,7 +1150,7 @@ def plot_results(
     overwrite: bool,
     verbose: bool,
 ) -> None:
-    """Figures and tables of the ModernBERT models, over layers."""
+    """Figures and tables of the modernBERT models, over layers."""
     analysis_params = {
         "corpus_size": corpus_size,
         "min_freq": min_freq,
@@ -1189,7 +1201,7 @@ def plot_w2v_results(
     verbose: bool,
 ) -> None:
     """Figures and tables of the word2vec models of one architecture, over
-    window sizes; otherwise as for ModernBERT.
+    window sizes; otherwise as for modernBERT.
     """
     analysis_params = {
         "corpus_size": corpus_size,
@@ -1585,7 +1597,7 @@ def plot_triangle_with_reference(
                 reference=reference,
                 values=rows[0],
                 color=adj_color,
-                heading=f"<b>{probe_set}</b> · ADJ {label}",
+                heading=f"<b>{probe_set}</b> · A {label}",
                 legendgroup=None,
             )
     _add_reference_legend(fig, reference, adj_color)
@@ -1593,7 +1605,7 @@ def plot_triangle_with_reference(
     # Past the end of the axis, as the reference lines now reach it
     fig.for_each_annotation(
         lambda annotation: annotation.update(x=end),
-        selector=lambda annotation: annotation.text in ("NOUN", "VERB"),
+        selector=lambda annotation: annotation.text in ("N", "V"),
     )
     fig.update_layout(
         title={
@@ -1663,7 +1675,7 @@ def plot_combined_results(
     ).filter(pl.col("layer") != STATIC_LAYER)
     modernbert_sm_reference = Reference(
         values=modernbert_reference(modernbert_curves, keys=sm_keys),
-        name="ModernBERT",
+        name="modernBERT",
         span=f"layers above {STATIC_LAYER}",
         column="layer",
     )
@@ -1673,7 +1685,7 @@ def plot_combined_results(
             x="layer",
             keys=triangle_keys,
         ),
-        name="ModernBERT",
+        name="modernBERT",
         span=f"layers above {STATIC_LAYER}",
         column="layer",
     )
@@ -1757,7 +1769,7 @@ def plot_combined_results(
         ):
             if not ours.values[keys].equals(theirs.values[keys]):
                 raise ValueError(
-                    f"{w2v_name} and ModernBERT results cover different "
+                    f"{w2v_name} and modernBERT results cover different "
                     "probe sets, pairs, metrics or quantities"
                 )
 
@@ -1797,7 +1809,7 @@ def plot_combined_results(
                     w2v_sm_reference,
                     layers,
                     modernbert_num_epochs,
-                    "ModernBERT · ",
+                    "modernBERT · ",
                 ),
                 modernbert_dir / f"sm_curves_modernbert_with_{arch}",
             ),
@@ -1807,7 +1819,7 @@ def plot_combined_results(
                     w2v_triangle_reference,
                     contextual_layers,
                     modernbert_num_epochs,
-                    "ModernBERT · ",
+                    "modernBERT · ",
                 ),
                 modernbert_dir / f"triangle_modernbert_with_{arch}",
             ),

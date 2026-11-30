@@ -99,7 +99,7 @@ def parse_args():
         type=int,
         nargs="+",
         default=[0, 4, 8],
-        help="Layers shown in the PCA/UMAP projections (ModernBERT only)",
+        help="Layers shown in the PCA/UMAP projections (modernBERT only)",
     )
     parser.add_argument(
         "--visual-windows",

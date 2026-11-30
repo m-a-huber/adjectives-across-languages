@@ -1,9 +1,9 @@
 """Target-token embeddings of a word2vec model, in the format of the
-ModernBERT extraction (embedding_extraction.py) with a single "layer": the
+modernBERT extraction (embedding_extraction.py) with a single "layer": the
 static vector of each target token's word type.
 
 With the tokenizer's vocabulary, the admissible sentences and targets are
-those of the ModernBERT extraction; the metadata is checked against it, so
+those of the modernBERT extraction; the metadata is checked against it, so
 that both analyses use the same (paired) subsamples.
 """
 
@@ -82,7 +82,7 @@ def _check_paired_targets(
     if not reference.exists():
         if verbose:
             tqdm.write(
-                f"No ModernBERT metadata at {reference}; targets not checked "
+                f"No modernBERT metadata at {reference}; targets not checked "
                 "against it"
             )
         return
@@ -90,7 +90,7 @@ def _check_paired_targets(
         pl.read_parquet(reference)
     ):
         raise RuntimeError(
-            f"word2vec targets differ from the ModernBERT targets in "
+            f"word2vec targets differ from the modernBERT targets in "
             f"{reference}; the subsamples would not be paired"
         )
 
@@ -177,7 +177,7 @@ def extract_w2v_embeddings(
     if not np.isfinite(embeddings).all():
         raise RuntimeError("Embedding values overflow float16 storage")
     # Centering statistics over all in-vocabulary word tokens of the
-    # admissible sentences, as for ModernBERT
+    # admissible sentences, as for modernBERT
     counts = Counter(form for sentence in sentences for form in sentence.forms)
     pool_forms = [form for form in counts if form in vocab]
     weights = np.array([counts[form] for form in pool_forms], dtype=np.float64)

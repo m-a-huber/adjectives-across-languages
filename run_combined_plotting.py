@@ -17,7 +17,7 @@ def parse_args():
     parser = argparse.ArgumentParser(
         description=(
             "Plot the kNN-purity and linear-separability curves and triangle "
-            "quantities of word2vec and ModernBERT, each with a summary of "
+            "quantities of word2vec and modernBERT, each with a summary of "
             "the other family for reference, and write the plotted values as "
             "CSV tables"
         )

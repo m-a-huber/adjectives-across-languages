@@ -4,12 +4,12 @@ TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
 EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
 # Training corpora, their tokenizers and coverage reports
 CORPUS_OUT_DIR: str = "outfiles_corpus"
-# Trained ModernBERT models
+# Trained modernBERT models
 MODERNBERT_MODEL_OUT_DIR: str = "outfiles_model_modernbert"
-# Extracted ModernBERT embeddings, metadata and centering statistics of the
+# Extracted modernBERT embeddings, metadata and centering statistics of the
 # probe data
 MODERNBERT_PROBING_OUT_DIR: str = "outfiles_probing_modernbert"
-# Subsamples, separation metrics and figures of the ModernBERT analysis
+# Subsamples, separation metrics and figures of the modernBERT analysis
 MODERNBERT_ANALYSIS_OUT_DIR: str = "outfiles_analysis_modernbert"
 # The same three for the word2vec comparison
 W2V_MODEL_OUT_DIR: str = "outfiles_model_word2vec"
@@ -36,18 +36,18 @@ MIN_FREQ: int = 15
 # Master seeds, one per repetition (model training and analysis)
 SEEDS: tuple[int, ...] = (42, 69, 420, 1337, 80085)
 
-# Number of ModernBERT training epochs
+# Number of modernBERT training epochs
 MODERNBERT_NUM_EPOCHS: int = 15
 
-# Robustness check on training length (ModernBERT and word2vec): for this
-# seed, the ModernBERT models after these epochs are kept in addition to the
+# Robustness check on training length (modernBERT and word2vec): for this
+# seed, the modernBERT models after these epochs are kept in addition to the
 # final model
 ROBUSTNESS_SEED: int = 42
 MODERNBERT_ROBUSTNESS_EPOCHS: tuple[int, ...] = (5, 10)
 
 # word2vec comparison: architectures and context-window sizes (one model per
 # combination and seed) and training epochs. The robustness check uses
-# ROBUSTNESS_SEED; unlike for ModernBERT, its shorter models are separate
+# ROBUSTNESS_SEED; unlike for modernBERT, its shorter models are separate
 # runs (the learning rate decays over the total number of epochs)
 W2V_ARCHITECTURES: tuple[str, ...] = ("sgns", "cbow")
 W2V_WINDOWS: tuple[int, ...] = (2, 4, 8, 16)

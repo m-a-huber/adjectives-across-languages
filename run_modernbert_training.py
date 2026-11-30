@@ -17,7 +17,7 @@ from scripts.model_training.modernbert_training import (  # ruff:ignore[module-i
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Train a ModernBERT-style MLM encoder for one language "
+        description="Train a modernBERT-style MLM encoder for one language "
         "and seed"
     )
     parser.add_argument(

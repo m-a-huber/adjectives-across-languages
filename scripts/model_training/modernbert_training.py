@@ -36,7 +36,7 @@ HIDDEN_SIZE = 512
 NUM_ATTENTION_HEADS = 8
 INTERMEDIATE_SIZE = 768
 MAX_LENGTH = 512
-# RoPE base for sequences of at most MAX_LENGTH tokens (ModernBERT's default
+# RoPE base for sequences of at most MAX_LENGTH tokens (modernBERT's default
 # of 160,000 is meant for long-context training)
 ROPE_THETA = 10_000.0
 # FlashAttention 2's backward pass is non-deterministic unless this is set;
@@ -253,7 +253,7 @@ def _make_model(
         tie_word_embeddings=True,
         sparse_prediction=True,
         deterministic_flash_attn=DETERMINISTIC_FLASH_ATTN,
-        # The config defaults are ModernBERT's own vocabulary ids
+        # The config defaults are modernBERT's own vocabulary ids
         pad_token_id=tokenizer.pad_token_id,
         cls_token_id=tokenizer.cls_token_id,
         sep_token_id=tokenizer.sep_token_id,

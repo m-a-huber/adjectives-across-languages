@@ -16,7 +16,7 @@ def parse_args():
         description=(
             "Plot the triangle map: per model family, the position and "
             "distinctness of ADJ relative to NOUN and VERB, summarized over "
-            "the contextual layers (ModernBERT) or the windows (word2vec). "
+            "the contextual layers (modernBERT) or the windows (word2vec). "
             "Reads the reference tables written by run_combined_plotting.py"
         )
     )
@@ -31,7 +31,7 @@ def parse_args():
 
 def main(args):
     references = {
-        "ModernBERT (layers 1–8)": pl.read_csv(  # ruff: ignore[ambiguous-unicode-character-string]
+        "modernBERT (layers 1–8)": pl.read_csv(  # ruff: ignore[ambiguous-unicode-character-string]
             Path(W2V_VS_MODERNBERT_DIR) / "modernbert_triangle_reference.csv"
         ),
         **{

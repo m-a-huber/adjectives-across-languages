@@ -120,7 +120,7 @@ def main(args):
         write(
             _untitled(
                 plot_sm_curves(
-                    ari_curves, num_epochs, axis, min_label_gap=0.045
+                    ari_curves, num_epochs, axis, min_label_gap=0.09
                 )
             ),
             PAPER_FIGURE_DIR / f"ari_curves_{family}",

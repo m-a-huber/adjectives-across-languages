@@ -47,7 +47,7 @@ def compute(
 
 SMETRIC = SeparationMetric(
     name="knn_purity",
-    label="kNN purity",
+    label="Neighborhood purity",
     description=(
         f"kNN purity: share of a token's {NUM_NEIGHBOURS} nearest neighbours "
         "of its own class (other word types and sentences only)"

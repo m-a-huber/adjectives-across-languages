@@ -1,8 +1,10 @@
 [project]
 name = "adjectives-across-languages"
 version = "0.1.0"
-description = "Add your description here"
+description = "Experiments on the separation of adjectives, nouns, and verbs in language models across English, Chinese, and Basque"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "abclf>=1.0.1",

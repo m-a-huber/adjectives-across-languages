@@ -1,33 +1,44 @@
+# Directory containing corpus data
 DATA_DIR: str = "data"
+
 # Raw training corpora (news crawl, euscrawl) and probing treebanks (UD, CTB)
 TRAIN_DATA_DIR: str = f"{DATA_DIR}/train"
 EVAL_DATA_DIR: str = f"{DATA_DIR}/eval"
+
 # Training corpora, their tokenizers and coverage reports
 CORPUS_OUT_DIR: str = "outfiles_corpus"
+
 # Trained modernBERT models
 MODERNBERT_MODEL_OUT_DIR: str = "outfiles_model_modernbert"
-# Extracted modernBERT embeddings, metadata and centering statistics of the
-# probe data
+
+# Extracted modernBERT embeddings and metadata
 MODERNBERT_PROBING_OUT_DIR: str = "outfiles_probing_modernbert"
+
 # Subsamples, separation metrics and figures of the modernBERT analysis
 MODERNBERT_ANALYSIS_OUT_DIR: str = "outfiles_analysis_modernbert"
-# The same three for the word2vec comparison
+
+# Trained word2vec models
 W2V_MODEL_OUT_DIR: str = "outfiles_model_word2vec"
+# Extracted word2vec embeddings and metadata
 W2V_PROBING_OUT_DIR: str = "outfiles_probing_word2vec"
+# Subsamples, separation metrics and figures of the word2vec analysis
 W2V_ANALYSIS_OUT_DIR: str = "outfiles_analysis_word2vec"
+
 # Figures combining the results of both model families
 COMBINED_FIGURE_OUT_DIR: str = "outfiles_figures_combined"
+
 # The curves of one family, with a summary of the other one for reference
-W2V_VS_MODERNBERT_DIR: str = (
-    f"{COMBINED_FIGURE_OUT_DIR}/word2vec_vs_modernbert"
-)
 MODERNBERT_VS_W2V_DIR: str = (
     f"{COMBINED_FIGURE_OUT_DIR}/modernbert_vs_word2vec"
+)
+W2V_VS_MODERNBERT_DIR: str = (
+    f"{COMBINED_FIGURE_OUT_DIR}/word2vec_vs_modernbert"
 )
 # kōan, which trains the CBOW word2vec models (built by
 # third_party/build_koan.sh)
 KOAN_BINARY: str = "third_party/koan/build/koan"
 
+# Default size of training corpus
 CORPUS_SIZE: int = 50_000_000
 
 # Minimum training-corpus frequency for a word to be in the vocabulary
